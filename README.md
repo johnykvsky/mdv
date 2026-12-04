@@ -4,7 +4,7 @@
 
 ---
 
-![Listing](https://raw.githubusercontent.com/johnykvsky/mdv/master/mdv.jpg)
+![Screenshot](mdv.jpg)
 
 ---
 

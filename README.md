@@ -78,7 +78,7 @@ make help
 # Build optimized release binary:
 make build
 
-# Run debug build with default welcome document:
+# Run debug build without opening a file:
 make dev
 
 # Run with a specific file:
@@ -190,16 +190,35 @@ mdv/
 ├── Makefile                # Build, installation, and MIME association scripts
 ├── Cargo.toml              # Rust crate dependencies (eframe, egui, egui_commonmark, notify, rfd)
 ├── README.md               # User guide and setup documentation
-├── AGENTS.md               # Architecture and guidelines for human & AI contributors
 ├── SAMPLE.md               # Demonstration markdown document
 ├── icons/                  # Application icon assets for desktop launchers
 ├── legacy_tauri/           # ARCHIVED & READ-ONLY: Deprecated Tauri + WebKitGTK version
 └── src/
     ├── main.rs             # CLI entry point, window setup, and argument parsing
-    ├── app.rs              # Application state, view switcher, shortcuts, and UI
-    ├── watcher.rs          # Background filesystem watcher (inotify) with atomic save handling
-    └── welcome.rs          # Embedded welcome and shortcut guide document
+    ├── app/                # Application (egui UI and state)
+    │   ├── mod.rs              # App state and eframe::App frame loop
+    │   ├── document.rs         # File loading, reload, history, links
+    │   ├── document_view.rs    # Central panel (preview / source / empty state)
+    │   ├── source_view.rs      # Raw source view with line numbers
+    │   ├── search.rs           # Find-in-document logic and search bar
+    │   ├── shortcuts.rs        # Keyboard and mouse shortcuts
+    │   ├── toolbar.rs          # Top toolbar
+    │   ├── overlays.rs         # Status bar, shortcuts dialog, toasts
+    │   ├── toggles.rs          # View, width, font and zen toggles
+    │   ├── theme.rs            # Palettes and embedded fonts
+    │   └── tests.rs            # App tests
+    └── watcher.rs          # Background filesystem watcher (inotify) with atomic save handling
 ```
+
+---
+
+## Contributing
+
+* **Keep it 100% pure Rust**: no webviews, Tauri, Electron, Node.js, WebKit, or HTML/JS build chains.
+* **Keep the single viewport**: no split or side-by-side preview.
+* **Preserve atomic save handling** in `src/watcher.rs`: editors like Vim/Neovim save by renaming temporary files.
+* **Check theme contrast**: blockquotes, tables, inline code, task list checkboxes, and syntax highlighting must stay legible in both light and dark themes.
+* **Don't modify `legacy_tauri/`**.
 
 ---
 

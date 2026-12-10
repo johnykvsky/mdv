@@ -108,6 +108,6 @@ This section verifies that anchor slugs containing UTF-8 characters and Polish d
 
 ## Links and Notes
 
-1. Check the [AGENTS.md](AGENTS.md) guide for architecture details.
+1. Check the [README.md](README.md) for the project structure.
 2. Run `make help` in your terminal to see all available tasks.
 3. [Jump back to Quick Controls](#quick-controls).

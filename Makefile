@@ -28,7 +28,7 @@ help:
 	@echo "Available targets:"
 	@echo "  $(GREEN)make build$(RESET)           Build optimized release binary ($(TARGET_DIR)/release/mdv)"
 	@echo "  $(GREEN)make run FILE=doc.md$(RESET)     Build & run with a specific file"
-	@echo "  $(GREEN)make dev$(RESET)             Run debug binary with default welcome screen"
+	@echo "  $(GREEN)make dev$(RESET)             Run debug binary without opening a file"
 	@echo "  $(GREEN)make check$(RESET)           Run cargo check for fast compilation verification"
 	@echo "  $(GREEN)make test$(RESET)            Run Rust test suite"
 	@echo "  $(GREEN)make install$(RESET)         Install/update binary only to $(BIN_DIR)/mdv"
@@ -51,7 +51,7 @@ release:
 run:
 	$(CARGO) run -- $(FILE)
 
-# Dev mode without arguments (shows welcome / guide)
+# Dev mode without arguments (starts with no document open)
 dev:
 	$(CARGO) run
 

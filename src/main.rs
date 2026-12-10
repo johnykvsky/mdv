@@ -1,10 +1,9 @@
 mod app;
 mod icons;
 mod watcher;
-mod welcome;
 
-use std::path::PathBuf;
 use app::MdvApp;
+use std::path::PathBuf;
 
 fn ensure_window_focus() {
     // Cinnamon/Muffin and X11 compositors enforce Focus Stealing Prevention (FSP)
@@ -24,15 +23,15 @@ fn ensure_window_focus() {
                 .output()
             {
                 Ok(out) => {
-                    if let Ok(stdout) = String::from_utf8(out.stdout) {
-                        if let Some(win_id) = stdout.lines().next() {
-                            let win_id = win_id.trim();
-                            if !win_id.is_empty() {
-                                let _ = std::process::Command::new("xdotool")
-                                    .args(["windowactivate", win_id])
-                                    .status();
-                                break;
-                            }
+                    if let Ok(stdout) = String::from_utf8(out.stdout)
+                        && let Some(win_id) = stdout.lines().next()
+                    {
+                        let win_id = win_id.trim();
+                        if !win_id.is_empty() {
+                            let _ = std::process::Command::new("xdotool")
+                                .args(["windowactivate", win_id])
+                                .status();
+                            break;
                         }
                     }
                 }
@@ -73,10 +72,10 @@ fn resolve_path(arg: &str) -> PathBuf {
         if let Ok(home) = std::env::var("HOME") {
             return PathBuf::from(home).join(stripped);
         }
-    } else if path_str == "~" {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home);
-        }
+    } else if path_str == "~"
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return PathBuf::from(home);
     }
     PathBuf::from(path_str)
 }

@@ -19,22 +19,21 @@ impl FileWatcher {
         tx: Sender<FileUpdate>,
         egui_ctx: egui::Context,
     ) -> Result<Self, String> {
-        let canonical_target = target.canonicalize().unwrap_or_else(|_| target.to_path_buf());
+        let canonical_target = target
+            .canonicalize()
+            .unwrap_or_else(|_| target.to_path_buf());
         let watched_file = canonical_target.clone();
 
         let mut watcher = RecommendedWatcher::new(
             move |res: notify::Result<notify::Event>| {
                 if let Ok(event) = res {
-                    let is_relevant = match event.kind {
-                        EventKind::Modify(_) | EventKind::Create(_) => true,
-                        _ => false,
-                    };
+                    let is_relevant =
+                        matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_));
 
                     if is_relevant {
                         let matches = event.paths.is_empty()
                             || event.paths.iter().any(|p| {
-                                p == &watched_file
-                                    || p.file_name() == watched_file.file_name()
+                                p == &watched_file || p.file_name() == watched_file.file_name()
                             });
 
                         if matches {

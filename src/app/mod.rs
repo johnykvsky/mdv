@@ -22,6 +22,33 @@ pub use search::SearchState;
 
 use crate::watcher::{FileUpdate, FileWatcher};
 
+/// Primary modifier label for shortcut hints (`⌘` on macOS, `Ctrl` elsewhere).
+pub(super) fn cmd_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    }
+}
+
+/// Alt/Option modifier label for shortcut hints (`⌥` on macOS, `Alt` elsewhere).
+pub(super) fn alt_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌥"
+    } else {
+        "Alt"
+    }
+}
+
+/// Zen mode shortcut hint (`⌘⌃F / Z` on macOS, `F11 / Z` elsewhere).
+pub(super) fn zen_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘⌃F / Z"
+    } else {
+        "F11 / Z"
+    }
+}
+
 /// Cache id of the Markdown preview. Search and heading scroll state are keyed by it.
 fn preview_id() -> Id {
     Id::unique("mdv_markdown_view")
@@ -176,6 +203,14 @@ impl eframe::App for MdvApp {
         while let Ok(update) = self.file_rx.try_recv() {
             self.apply_file_update(update);
             ctx.request_repaint();
+        }
+
+        // 1b. macOS: open files sent by Finder ("Open With" / double-click)
+        #[cfg(target_os = "macos")]
+        for path in crate::macos::take_pending_open() {
+            if path.is_file() {
+                self.navigate_to(&path, &ctx);
+            }
         }
 
         // 2. Global hotkeys

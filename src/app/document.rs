@@ -71,7 +71,7 @@ impl MdvApp {
 
     /// Opens another document and records the current one in history.
     /// If loading fails, stays on the current document and shows why.
-    fn navigate_to(&mut self, path: &Path, ctx: &egui::Context) -> bool {
+    pub(super) fn navigate_to(&mut self, path: &Path, ctx: &egui::Context) -> bool {
         let previous = self.history_entry();
         if let Err(error) = self.load_file(path, ctx) {
             self.set_toast(error);

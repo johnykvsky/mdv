@@ -26,6 +26,7 @@ impl MdvApp {
         let mut do_toggle_search = false;
         let mut do_search_next = false;
         let mut do_search_prev = false;
+        let mut do_close_window = false;
 
         // 1. Collect inputs inside short ctx.input scope
         ctx.input(|i| {
@@ -33,9 +34,20 @@ impl MdvApp {
                 do_escape = true;
             }
 
-            // Ctrl+F: Open / focus search
-            if i.modifiers.ctrl && i.key_pressed(Key::F) {
+            // macOS fullscreen convention: Cmd+Ctrl+F toggles Zen mode
+            let mac_fullscreen = cfg!(target_os = "macos")
+                && i.modifiers.mac_cmd
+                && i.modifiers.ctrl
+                && i.key_pressed(Key::F);
+
+            // Cmd/Ctrl+F: Open / focus search
+            if !mac_fullscreen && i.modifiers.command && i.key_pressed(Key::F) {
                 do_toggle_search = true;
+            }
+
+            // macOS: Cmd+W closes the window
+            if cfg!(target_os = "macos") && i.modifiers.command_only() && i.key_pressed(Key::W) {
+                do_close_window = true;
             }
 
             // F3 / Shift+F3: Next / Previous search match
@@ -49,12 +61,12 @@ impl MdvApp {
 
             // Keyboard document scrolling: ArrowUp / ArrowDown, PageUp / PageDown, Home / End
             if !self.show_shortcuts_modal && !wants_keyboard {
-                let up_presses = if !i.modifiers.ctrl && !i.modifiers.alt {
+                let up_presses = if !i.modifiers.command && !i.modifiers.alt {
                     i.num_presses(Key::ArrowUp)
                 } else {
                     0
                 };
-                let down_presses = if !i.modifiers.ctrl && !i.modifiers.alt {
+                let down_presses = if !i.modifiers.command && !i.modifiers.alt {
                     i.num_presses(Key::ArrowDown)
                 } else {
                     0
@@ -78,9 +90,11 @@ impl MdvApp {
                     scroll_page_delta = (pgdown_presses as f32 - pgup_presses as f32) * page_step;
                 }
 
-                if i.key_pressed(Key::Home) {
+                // Home/End, plus Cmd+Up/Down on macOS (Mac keyboards often lack Home/End keys)
+                let mac_cmd = cfg!(target_os = "macos") && i.modifiers.command;
+                if i.key_pressed(Key::Home) || (mac_cmd && i.key_pressed(Key::ArrowUp)) {
                     do_home = true;
-                } else if i.key_pressed(Key::End) {
+                } else if i.key_pressed(Key::End) || (mac_cmd && i.key_pressed(Key::ArrowDown)) {
                     do_end = true;
                 }
             }
@@ -93,15 +107,16 @@ impl MdvApp {
                 do_back = true;
             }
 
-            // Ctrl+E or Tab: Toggle preview/source (Tab only when not typing)
-            if (i.modifiers.ctrl && i.key_pressed(Key::E))
+            // Cmd/Ctrl+E or Tab: Toggle preview/source (Tab only when not typing)
+            if (i.modifiers.command && i.key_pressed(Key::E))
                 || (!wants_keyboard && i.key_pressed(Key::Tab))
             {
                 do_toggle_view = true;
             }
 
-            // W: Toggle Width (without ctrl/alt, not while typing)
-            if !wants_keyboard && !i.modifiers.ctrl && !i.modifiers.alt && i.key_pressed(Key::W) {
+            // W: Toggle Width (without cmd/alt, not while typing)
+            if !wants_keyboard && !i.modifiers.command && !i.modifiers.alt && i.key_pressed(Key::W)
+            {
                 do_toggle_width = true;
             }
 
@@ -110,25 +125,27 @@ impl MdvApp {
                 do_toggle_word_wrap = true;
             }
 
-            // F: Toggle Font (without ctrl/alt, not while typing)
-            if !wants_keyboard && !i.modifiers.ctrl && !i.modifiers.alt && i.key_pressed(Key::F) {
+            // F: Toggle Font (without cmd/alt, not while typing)
+            if !wants_keyboard && !i.modifiers.command && !i.modifiers.alt && i.key_pressed(Key::F)
+            {
                 do_toggle_font = true;
             }
 
-            // Ctrl+O: Open file
-            if i.modifiers.ctrl && i.key_pressed(Key::O) {
+            // Cmd/Ctrl+O: Open file
+            if i.modifiers.command && i.key_pressed(Key::O) {
                 do_open_dialog = true;
             }
 
-            // Ctrl+T: Cycle Theme
-            if i.modifiers.ctrl && i.key_pressed(Key::T) {
+            // Cmd/Ctrl+T: Cycle Theme
+            if i.modifiers.command && i.key_pressed(Key::T) {
                 do_cycle_theme = true;
             }
 
-            // F11 or Z: Zen mode (Z only when not typing)
-            if i.key_pressed(Key::F11)
+            // Zen mode: F11 (Cmd+Ctrl+F on macOS, where F11 is Show Desktop) or Z (not while typing)
+            if mac_fullscreen
+                || (!cfg!(target_os = "macos") && i.key_pressed(Key::F11))
                 || (!wants_keyboard
-                    && !i.modifiers.ctrl
+                    && !i.modifiers.command
                     && !i.modifiers.alt
                     && i.key_pressed(Key::Z))
             {
@@ -143,17 +160,22 @@ impl MdvApp {
                 do_toggle_help = true;
             }
 
-            // Font Size: Ctrl + Plus / Minus / 0
-            if i.modifiers.ctrl && (i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
+            // Font Size: Cmd/Ctrl + Plus / Minus / 0
+            if i.modifiers.command && (i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
                 font_delta = 1.0;
-            } else if i.modifiers.ctrl && i.key_pressed(Key::Minus) {
+            } else if i.modifiers.command && i.key_pressed(Key::Minus) {
                 font_delta = -1.0;
-            } else if i.modifiers.ctrl && i.key_pressed(Key::Num0) {
+            } else if i.modifiers.command && i.key_pressed(Key::Num0) {
                 font_reset = true;
             }
         });
 
         // 2. Safely execute actions OUTSIDE ctx.input lock
+        if do_close_window {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
         if do_escape {
             if self.search_state.is_open {
                 self.search_state.reset(&mut self.commonmark_cache);

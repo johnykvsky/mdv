@@ -192,7 +192,7 @@ pub(super) fn show(
             is_new_line = placed_row.ends_with_newline;
         }
 
-        // Handle Ctrl+C copy of selected text
+        // Handle Cmd/Ctrl+C copy of selected text
         if let Some(cursor_range) = output.cursor_range
             && !cursor_range.is_empty()
         {

@@ -1,10 +1,16 @@
 mod app;
 mod icons;
+#[cfg(target_os = "macos")]
+mod macos;
 mod watcher;
 
 use app::MdvApp;
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "linux"))]
+fn ensure_window_focus() {}
+
+#[cfg(target_os = "linux")]
 fn ensure_window_focus() {
     // Cinnamon/Muffin and X11 compositors enforce Focus Stealing Prevention (FSP)
     // when launched from file managers like Double Commander.
@@ -85,7 +91,7 @@ fn main() -> eframe::Result<()> {
 
     // Standard CLI flags
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("mdv — Native Linux Markdown Focus Viewer\n");
+        println!("mdv — Native Markdown Focus Viewer\n");
         println!("Usage: mdv [OPTIONS] [PATH/TO/FILE.md]\n");
         println!("Arguments:");
         println!("  [FILE]        Markdown file to view (relative, absolute, or ~/path)");
@@ -131,10 +137,18 @@ fn main() -> eframe::Result<()> {
 
     ensure_window_focus();
 
+    #[cfg(target_os = "macos")]
+    macos::install_event_handler();
+
     eframe::run_native(
         "mdv",
         native_options,
         Box::new(move |cc| {
+            #[cfg(target_os = "macos")]
+            {
+                macos::install_delegate_handler();
+                macos::set_egui_context(&cc.egui_ctx);
+            }
             let app = MdvApp::new(cc, target_file);
             Ok(Box::new(app))
         }),

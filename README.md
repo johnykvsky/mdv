@@ -1,6 +1,6 @@
-# mdv — Native Linux Markdown Focus Viewer
+# mdv — Native Markdown Focus Viewer (Linux & macOS)
 
-**mdv** is a lightweight, distraction-free **Markdown Focus Reader** and viewer for Linux. Built in **100% pure Rust** using **egui** and **egui_commonmark** — zero WebKit, zero JavaScript, and zero browser engine overhead.
+**mdv** is a lightweight, distraction-free **Markdown Focus Reader** and viewer for Linux and macOS. Built in **100% pure Rust** using **egui** and **egui_commonmark** — zero WebKit, zero JavaScript, and zero browser engine overhead.
 
 ---
 
@@ -16,15 +16,17 @@
 * **Responsive Column Width**: Adapts to full window width by default, with an instant toggle to a centered reading column (<kbd>W</kbd>).
 * **Font Switching**: Toggle between clean proportional typography (**Source Sans 3**) and programmer's monospace (**JetBrains Mono NL**) (<kbd>F</kbd>) for unambiguous glyph discrimination (`0`/`O`, `1`/`l`/`I`).
 * **Document Navigation History**: Seamlessly traverse previously viewed documents with <kbd>Alt</kbd> + <kbd>←</kbd>, <kbd>Backspace</kbd>, or mouse thumb back button (button 3 / `Extra1`).
-* **Live Auto-Reload (Inotify)**: Real-time file watching updates the view immediately whenever you save in any text editor (Vim, Helix, Micro, VSCode), with full support for atomic write-and-rename swaps.
+* **Live Auto-Reload (Inotify / FSEvents)**: Real-time file watching updates the view immediately whenever you save in any text editor (Vim, Helix, Micro, VSCode), with full support for atomic write-and-rename swaps.
 * **Syntax Highlighting**: Hardware-accelerated code block syntax highlighting.
 * **Light and Dark Themes**: Automatically matches system dark/light preferences (`auto`) or manual cycling (<kbd>Ctrl</kbd> + <kbd>T</kbd>).
-* **Zen Focus Mode**: Completely hides toolbar and window chrome (<kbd>F11</kbd> or <kbd>Z</kbd>), leaving pure text. Hover near the top edge to smoothly reveal controls.
+* **Zen Focus Mode**: Completely hides toolbar and window chrome (<kbd>F11</kbd> or <kbd>Z</kbd>; <kbd>⌘</kbd> + <kbd>⌃</kbd> + <kbd>F</kbd> or <kbd>Z</kbd> on macOS), leaving pure text. Hover near the top edge to smoothly reveal controls.
 * **CLI Support**: Open files directly from your terminal (`mdv document.md`, `mdv ~/notes.md`).
 
 ---
 
 ## Keyboard Shortcuts
+
+> On macOS, <kbd>Ctrl</kbd> is replaced by <kbd>⌘ Cmd</kbd> and <kbd>Alt</kbd> by <kbd>⌥ Option</kbd>. <kbd>Home</kbd>/<kbd>End</kbd> also work as <kbd>⌘↑</kbd>/<kbd>⌘↓</kbd>. Zen mode is <kbd>⌘</kbd> + <kbd>⌃</kbd> + <kbd>F</kbd> instead of <kbd>F11</kbd> (which macOS uses for Show Desktop), and <kbd>⌘</kbd> + <kbd>W</kbd> closes the window.
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -37,7 +39,7 @@
 | <kbd>F</kbd> | **Toggle Font (Source Sans 3 / JetBrains Mono NL)** |
 | <kbd>Alt</kbd> + <kbd>←</kbd>, <kbd>Backspace</kbd> or Mouse 3 | **Back in Document History** |
 | <kbd>Ctrl</kbd> + <kbd>T</kbd> | **Cycle Theme (Auto / Light / Dark)** |
-| <kbd>F11</kbd> or <kbd>Z</kbd> | **Zen / Fullscreen Mode** |
+| <kbd>F11</kbd> or <kbd>Z</kbd> (macOS: <kbd>⌘</kbd> + <kbd>⌃</kbd> + <kbd>F</kbd> or <kbd>Z</kbd>) | **Zen / Fullscreen Mode** |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | Open file via native file dialog |
 | <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> | Zoom UI & font size in / out |
 | <kbd>Ctrl</kbd> + <kbd>0</kbd> | Reset zoom to 100% |
@@ -54,6 +56,13 @@
 `mdv` compiles into a standalone, optimized native binary. It does not require WebKitGTK or Node.js!
 
 ### System Dependencies
+
+* **macOS:**
+  ```bash
+  make deps-macos
+  # or manually: xcode-select --install  (plus Rust via rustup)
+  ```
+  No other system libraries are needed.
 
 * **Arch Linux / Manjaro:**
   ```bash
@@ -94,9 +103,40 @@ make test
 make clean
 ```
 
+### macOS App Bundle
+
+```bash
+# Build target/release/mdv.app (with icon and .md document types):
+make macos-app
+
+# Install to /Applications (registers Markdown files with LaunchServices)
+# and link /usr/local/bin/mdv to the bundled binary:
+make install-macos
+
+# Remove from /Applications:
+make uninstall-macos
+```
+
+Once installed, double-clicking a `.md` file (or `open -a mdv file.md`) passes the file to mdv via macOS open-document events.
+
 ---
 
 ## System Installation & File Associations
+
+### macOS
+
+```bash
+make install-macos        # builds mdv.app, copies it to /Applications, links /usr/local/bin/mdv
+make uninstall-macos      # removes /Applications/mdv.app and the /usr/local/bin/mdv link
+```
+
+`install-macos` symlinks `/usr/local/bin/mdv` (on `PATH` by default on Intel and Apple Silicon) to the binary inside the app bundle, so `mdv file.md` in a terminal and the Finder app are always the same version. If `/usr/local/bin` is missing or not writable (common on Apple Silicon), it asks for `sudo`. Use another directory with `make install-macos MACOS_BIN_DIR=~/bin`.
+
+Installing does not change your default Markdown app; mdv appears under **Open With**. To make mdv the default: in Finder select any `.md` file → **Get Info** (<kbd>⌘</kbd> + <kbd>I</kbd>) → **Open with:** mdv → **Change All…**
+
+---
+
+### Linux
 
 To launch `mdv` anywhere from your terminal or open Markdown files with a double-click in your file manager:
 
@@ -187,14 +227,16 @@ The `legacy_tauri/` folder contains an earlier prototype of `mdv`. **This versio
 
 ```
 mdv/
-├── Makefile                # Build, installation, and MIME association scripts
+├── Makefile                # Build, installation, MIME association and macOS bundle scripts
 ├── Cargo.toml              # Rust crate dependencies (eframe, egui, egui_commonmark, notify, rfd)
+├── packaging/macos/        # macOS Info.plist template (version substituted at bundle time)
 ├── README.md               # User guide and setup documentation
 ├── SAMPLE.md               # Demonstration markdown document
 ├── icons/                  # Application icon assets for desktop launchers
 ├── legacy_tauri/           # ARCHIVED & READ-ONLY: Deprecated Tauri + WebKitGTK version
 └── src/
     ├── main.rs             # CLI entry point, window setup, and argument parsing
+    ├── macos.rs            # macOS Finder open-document event integration
     ├── app/                # Application (egui UI and state)
     │   ├── mod.rs              # App state and eframe::App frame loop
     │   ├── document.rs         # File loading, reload, history, links
@@ -207,7 +249,7 @@ mdv/
     │   ├── toggles.rs          # View, width, font and zen toggles
     │   ├── theme.rs            # Palettes and embedded fonts
     │   └── tests.rs            # App tests
-    └── watcher.rs          # Background filesystem watcher (inotify) with atomic save handling
+    └── watcher.rs          # Background filesystem watcher (inotify / FSEvents) with atomic save handling
 ```
 
 ---

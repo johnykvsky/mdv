@@ -14,6 +14,13 @@ impl MdvApp {
 
         let mut should_close = false;
         let mut open = true;
+        let cmd = super::cmd_label();
+        let alt = super::alt_label();
+        let home_end = if cfg!(target_os = "macos") {
+            "Home / End (⌘↑ / ⌘↓)"
+        } else {
+            "Home / End"
+        };
         egui::Window::new(format!(
             "Keyboard Shortcuts & Info — mdv v{}",
             env!("CARGO_PKG_VERSION")
@@ -31,19 +38,23 @@ impl MdvApp {
                 .striped(true)
                 .spacing([24.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Ctrl + E / Tab").strong().monospace());
+                    ui.label(
+                        RichText::new(format!("{cmd} + E / Tab"))
+                            .strong()
+                            .monospace(),
+                    );
                     ui.label("Toggle Preview / Raw Source");
                     ui.end_row();
 
-                    ui.label(RichText::new("Ctrl + C").strong().monospace());
+                    ui.label(RichText::new(format!("{cmd} + C")).strong().monospace());
                     ui.label("Copy Selected Text (Source View)");
                     ui.end_row();
 
-                    ui.label(RichText::new("Alt + Z").strong().monospace());
+                    ui.label(RichText::new(format!("{alt} + Z")).strong().monospace());
                     ui.label("Toggle Word Wrap (Source View)");
                     ui.end_row();
 
-                    ui.label(RichText::new("Ctrl + F").strong().monospace());
+                    ui.label(RichText::new(format!("{cmd} + F")).strong().monospace());
                     ui.label("Find in Document (Preview / Source)");
                     ui.end_row();
 
@@ -59,23 +70,31 @@ impl MdvApp {
                     ui.label("Toggle Font (Source Sans 3 / JetBrains Mono NL)");
                     ui.end_row();
 
-                    ui.label(RichText::new("Alt + ← / Backspace").strong().monospace());
+                    ui.label(
+                        RichText::new(format!("{alt} + ← / Backspace"))
+                            .strong()
+                            .monospace(),
+                    );
                     ui.label("Back in Document History");
                     ui.end_row();
 
-                    ui.label(RichText::new("Ctrl + O").strong().monospace());
+                    ui.label(RichText::new(format!("{cmd} + O")).strong().monospace());
                     ui.label("Open Markdown File");
                     ui.end_row();
 
-                    ui.label(RichText::new("Ctrl + T").strong().monospace());
+                    ui.label(RichText::new(format!("{cmd} + T")).strong().monospace());
                     ui.label("Cycle Theme (Auto / Light / Dark)");
                     ui.end_row();
 
-                    ui.label(RichText::new("F11 / Z").strong().monospace());
+                    ui.label(RichText::new(super::zen_label()).strong().monospace());
                     ui.label("Toggle Zen Focus Mode");
                     ui.end_row();
 
-                    ui.label(RichText::new("Ctrl + + / - / 0").strong().monospace());
+                    ui.label(
+                        RichText::new(format!("{cmd} + + / - / 0"))
+                            .strong()
+                            .monospace(),
+                    );
                     ui.label("Zoom Font In / Out / Reset");
                     ui.end_row();
 
@@ -87,13 +106,19 @@ impl MdvApp {
                     ui.label("Scroll Page Up / Down");
                     ui.end_row();
 
-                    ui.label(RichText::new("Home / End").strong().monospace());
+                    ui.label(RichText::new(home_end).strong().monospace());
                     ui.label("Jump to Top / Bottom of Document");
                     ui.end_row();
 
                     ui.label(RichText::new("?").strong().monospace());
                     ui.label("Show this Shortcuts Help dialog");
                     ui.end_row();
+
+                    if cfg!(target_os = "macos") {
+                        ui.label(RichText::new("⌘ + W").strong().monospace());
+                        ui.label("Close Window");
+                        ui.end_row();
+                    }
 
                     ui.label(RichText::new("Esc").strong().monospace());
                     ui.label("Close Dialog / Exit Zen / Close mdv");

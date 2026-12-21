@@ -257,7 +257,7 @@ fn test_history_navigation_stack() {
 #[test]
 fn test_dark_visuals_code_bg_contrast() {
     let dark = MdvApp::dark_visuals();
-    assert_eq!(dark.code_bg_color, Color32::from_rgb(36, 38, 46));
+    assert_eq!(dark.code.bg_color, Color32::from_rgb(36, 38, 46));
     assert!(dark.dark_mode);
 
     let light = MdvApp::light_visuals();

@@ -27,7 +27,7 @@ CYAN  := \033[0;36m
 GREEN := \033[0;32m
 RESET := \033[0m
 
-.PHONY: all help build release run dev check test clean install install-desktop associate-mime uninstall deps-arch deps-mint macos-app install-macos uninstall-macos deps-macos require-macos require-not-macos
+.PHONY: all help build release run dev check test packages clean install install-desktop associate-mime uninstall deps-arch deps-mint macos-app install-macos uninstall-macos deps-macos require-macos require-not-macos
 
 all: dev
 
@@ -40,6 +40,7 @@ help:
 	@echo "  $(GREEN)make dev$(RESET)             Run debug binary without opening a file"
 	@echo "  $(GREEN)make check$(RESET)           Run cargo check for fast compilation verification"
 	@echo "  $(GREEN)make test$(RESET)            Run Rust test suite"
+	@echo "  $(GREEN)make packages$(RESET)        List newer versions of dependencies (changes nothing)"
 	@echo "  $(GREEN)make install$(RESET)         Install/update binary only to $(BIN_DIR)/mdv"
 	@echo "  $(GREEN)make install-desktop$(RESET) Install desktop shortcut, icon & file associations"
 	@echo "  $(GREEN)make associate-mime$(RESET)  Set mdv as default application for .md files"
@@ -76,6 +77,10 @@ check:
 # Test suite
 test:
 	$(CARGO) test
+
+# List newer versions of dependencies (read-only, needs network)
+packages:
+	@CARGO="$(CARGO)" sh scripts/packages.sh .
 
 # Clean cargo cache
 clean:

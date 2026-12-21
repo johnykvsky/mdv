@@ -46,7 +46,7 @@ impl MdvApp {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(22, 22, 26);
         visuals.window_fill = Color32::from_rgb(26, 26, 32);
-        visuals.code_bg_color = Color32::from_rgb(36, 38, 46);
+        visuals.code.bg_color = Color32::from_rgb(36, 38, 46);
         visuals
     }
 

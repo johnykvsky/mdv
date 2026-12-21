@@ -12,7 +12,7 @@ fn ensure_window_focus() {}
 
 #[cfg(target_os = "linux")]
 fn ensure_window_focus() {
-    // Cinnamon/Muffin and X11 compositors enforce Focus Stealing Prevention (FSP)
+    // Some X11 window managers enforce Focus Stealing Prevention (FSP)
     // when launched from file managers like Double Commander.
     // If running under X11 and xdotool is present, send an external activation signal
     // as a fallback. Skip entirely on Wayland or if xdotool is missing.

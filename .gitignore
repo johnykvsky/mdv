@@ -6,11 +6,9 @@ rustc-ice-*.txt
 **/mutants.out*/
 *.profraw
 
-# Benchmark suite & test binaries
+# Local benchmark results
 bench/*.json
 bench/*.md
-/mdv_egui
-/mdv_tauri
 __pycache__/
 *.py[cod]
 

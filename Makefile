@@ -46,7 +46,7 @@ help:
 	@echo "  $(GREEN)make associate-mime$(RESET)  Set mdv as default application for .md files"
 	@echo "  $(GREEN)make uninstall$(RESET)       Remove binary, desktop file and icon"
 	@echo "  $(GREEN)make clean$(RESET)           Clean cargo build artifacts"
-	@echo "  $(GREEN)make deps-arch$(RESET)       Show/install Arch/Manjaro system dependencies"
+	@echo "  $(GREEN)make deps-arch$(RESET)       Show/install Arch Linux system dependencies"
 	@echo "  $(GREEN)make deps-mint$(RESET)       Show/install Linux Mint/Ubuntu system dependencies"
 	@echo "$(CYAN)macOS targets:$(RESET)"
 	@echo "  $(GREEN)make macos-app$(RESET)       Build macOS app bundle ($(MACOS_APP))"
@@ -148,7 +148,7 @@ uninstall:
 
 # Dependency helpers for distros (no WebKit required!)
 deps-arch: require-not-macos
-	@echo "Arch / Manjaro dependencies:"
+	@echo "Arch Linux dependencies:"
 	sudo pacman -S --needed base-devel libxkbcommon
 deps-mint: require-not-macos
 	@echo "Linux Mint / Ubuntu LTS dependencies:"

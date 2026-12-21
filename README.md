@@ -64,7 +64,7 @@
   ```
   No other system libraries are needed.
 
-* **Arch Linux / Manjaro:**
+* **Arch Linux:**
   ```bash
   make deps-arch
   # or manually: sudo pacman -S --needed base-devel libxkbcommon
@@ -201,28 +201,6 @@ xdg-mime default mdv.desktop text/x-markdown
 
 ---
 
-## Archived Version (`legacy_tauri/`) — READ-ONLY
-
-The `legacy_tauri/` folder contains an earlier prototype of `mdv`. **This version is completely deprecated, no longer maintained or supported, and the directory is strictly read-only — no changes should ever be made there.**
-
-### How Does Legacy Differ from the Current Version?
-
-| Aspect | Current Version (`mdv` / root) | Legacy Version (`legacy_tauri/`) |
-| :--- | :--- | :--- |
-| **Architecture** | **100% Pure Rust** (`egui` + `eframe`) | **Tauri v2** + Rust backend + web frontend (HTML/CSS/JS) |
-| **Rendering Engine** | Direct native vector / GPU rendering (`egui_commonmark`) | Browser webview engine (**WebKitGTK**) |
-| **Technology Stack** | Standalone native Rust binary, zero browser stack | Hybrid: Rust, Tauri IPC, DOM tree, JavaScript, CSS stylesheets |
-| **Markdown Parsing** | Direct CommonMark parsing into native `egui` widgets | External JavaScript libraries (`marked.min.js`, `highlight.min.js`) |
-| **System Dependencies** | Standard Linux system libraries (e.g. `libxkbcommon`) | Heavy WebKit ecosystem: `webkit2gtk-4.1`, `libsoup-3.0`, `gtk3`, `javascriptcoregtk-4.1` |
-| **Memory Footprint (RAM)** | **~20–35 MB** | **~100+ MB** (multi-process browser runtime and JS engine) |
-| **Startup Latency** | Instantaneous (<20 ms) | Noticeable delay initializing WebKit and executing scripts |
-| **Status** | **Actively developed main version** | **Archived, unsupported, read-only (do not modify)** |
-
-> [!CAUTION]
-> **The `legacy_tauri/` directory is strictly archival and read-only.** No bug fixes, refactoring, or modifications should be performed there. All ongoing development and codebase improvements take place exclusively in the root pure-Rust `egui` project.
-
----
-
 ## Project Structure
 
 ```
@@ -233,7 +211,6 @@ mdv/
 ├── README.md               # User guide and setup documentation
 ├── SAMPLE.md               # Demonstration markdown document
 ├── icons/                  # Application icon assets for desktop launchers
-├── legacy_tauri/           # ARCHIVED & READ-ONLY: Deprecated Tauri + WebKitGTK version
 └── src/
     ├── main.rs             # CLI entry point, window setup, and argument parsing
     ├── macos.rs            # macOS Finder open-document event integration
@@ -260,7 +237,6 @@ mdv/
 * **Keep the single viewport**: no split or side-by-side preview.
 * **Preserve atomic save handling** in `src/watcher.rs`: editors like Vim/Neovim save by renaming temporary files.
 * **Check theme contrast**: blockquotes, tables, inline code, task list checkboxes, and syntax highlighting must stay legible in both light and dark themes.
-* **Don't modify `legacy_tauri/`**.
 
 ---
 

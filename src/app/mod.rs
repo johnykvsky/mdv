@@ -2,6 +2,7 @@ mod document;
 mod document_view;
 mod overlays;
 mod search;
+mod settings;
 mod shortcuts;
 mod source_view;
 mod theme;
@@ -47,6 +48,11 @@ pub(super) fn zen_label() -> &'static str {
     } else {
         "F11 / Z"
     }
+}
+
+/// Id of the text in the source view.
+fn source_text_id() -> Id {
+    Id::unique("mdv_source_text")
 }
 
 /// Cache id of the Markdown preview. Search and heading scroll state are keyed by it.
@@ -106,6 +112,10 @@ pub struct MdvApp {
     pub show_shortcuts_modal: bool,
     pub toast: Option<(String, Instant)>,
     pub focus_frames: u8,
+    /// The source view had keyboard focus in the last frame.
+    pub source_focused: bool,
+    /// A linked file waiting for confirmation, as opening it might run it.
+    pub pending_external: Option<PathBuf>,
 
     // Search
     pub search_state: SearchState,
@@ -137,12 +147,14 @@ impl Default for MdvApp {
             width_mode: WidthMode::Full,
             font_mode: FontMode::Sans,
             theme_mode: ThemeMode::Auto,
-            font_size: 16.0,
+            font_size: settings::DEFAULT_FONT_SIZE,
             word_wrap: true,
             is_zen_mode: false,
             show_shortcuts_modal: false,
             toast: None,
             focus_frames: 20,
+            source_focused: false,
+            pending_external: None,
             search_state: SearchState::default(),
             history: Vec::new(),
             current_scroll_ratio: 0.0,
@@ -167,8 +179,15 @@ impl MdvApp {
         // Install image loaders for egui_extras
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
-        let mut app = Self::default();
+        // Ctrl +/- changes the document's font size; egui would also zoom the UI.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
 
+        let mut app = Self::default();
+        if let Some(storage) = cc.storage {
+            app.load_settings(storage);
+        }
+
+        theme::install_palettes(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
 
         if let Some(path) = initial_file {
@@ -184,6 +203,14 @@ impl MdvApp {
 }
 
 impl eframe::App for MdvApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.save_settings(storage);
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
@@ -196,6 +223,15 @@ impl eframe::App for MdvApp {
                 self.focus_frames -= 1;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
+
+        // 0b. Follow the desktop theme
+        #[cfg(target_os = "linux")]
+        if self.theme_mode == ThemeMode::Auto {
+            self.apply_theme(&ctx);
+            if (ctx.theme() == egui::Theme::Dark) != ui.visuals().dark_mode {
+                ctx.request_repaint();
             }
         }
 
@@ -285,7 +321,8 @@ impl eframe::App for MdvApp {
             self.handle_link_click(&url, &ctx);
         }
 
-        // 6. Overlays: Shortcuts modal & Toast notification
+        // 6. Overlays: Dialogs & Toast notification
+        self.render_open_confirmation(&ctx);
         self.render_shortcuts_modal(&ctx);
         self.render_toast(&ctx);
     }

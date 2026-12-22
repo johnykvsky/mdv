@@ -47,3 +47,6 @@ jobs:
 
       - name: Tests
         run: cargo test --locked
+
+      - name: Tests of vendored crates
+        run: sh scripts/test-vendor.sh

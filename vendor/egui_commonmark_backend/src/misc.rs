@@ -36,6 +36,10 @@ pub struct CommonMarkOptions<'f> {
     pub theme_dark: String,
     pub use_explicit_uri_scheme: bool,
     pub default_implicit_uri_scheme: String,
+    /// mdv: font family for bold text and headings (egui itself only brightens them).
+    pub strong_family: Option<egui::FontFamily>,
+    /// mdv: font family for bold inline code.
+    pub strong_code_family: Option<egui::FontFamily>,
     pub alerts: AlertBundle,
     /// Whether to present a mutable ui for things like checkboxes
     pub mutable: bool,
@@ -110,6 +114,8 @@ impl Default for CommonMarkOptions<'_> {
             theme_dark: DEFAULT_THEME_DARK.to_owned(),
             use_explicit_uri_scheme: false,
             default_implicit_uri_scheme: "file://".to_owned(),
+            strong_family: None,
+            strong_code_family: None,
             alerts: AlertBundle::gfm(),
             mutable: false,
             math_fn: None,
@@ -179,7 +185,7 @@ pub struct Style {
 }
 
 impl Style {
-    pub fn to_richtext(&self, ui: &Ui, text: &str) -> RichText {
+    pub fn to_richtext(&self, ui: &Ui, options: &CommonMarkOptions, text: &str) -> RichText {
         let mut text = RichText::new(text);
 
         if let Some(level) = self.heading {
@@ -242,6 +248,18 @@ impl Style {
 
         if self.code {
             text = text.code();
+        }
+
+        // mdv: use a real bold font where one was provided.
+        if self.strong || matches!(self.heading, Some(0..=3)) {
+            let family = if self.code {
+                &options.strong_code_family
+            } else {
+                &options.strong_family
+            };
+            if let Some(family) = family {
+                text = text.family(family.clone());
+            }
         }
 
         text
@@ -415,6 +433,11 @@ impl Image {
         let has_scheme = uri.contains("://") || uri.starts_with("data:");
         let uri = if options.use_explicit_uri_scheme || has_scheme {
             uri.to_string()
+        } else if uri.starts_with('/') && options.default_implicit_uri_scheme.starts_with("file://")
+        {
+            // mdv: the implicit scheme may carry a base folder, which must not
+            // be put in front of an absolute path.
+            format!("file://{uri}")
         } else {
             // Assume file scheme
             format!("{}{uri}", options.default_implicit_uri_scheme)

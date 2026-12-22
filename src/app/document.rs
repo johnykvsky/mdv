@@ -18,54 +18,55 @@ impl MdvApp {
 
         let filename = canonical
             .file_name()
-            .and_then(|f| f.to_str())
-            .unwrap_or("document.md")
-            .to_string();
+            .map_or_else(|| "document.md".into(), |f| f.to_string_lossy())
+            .into_owned();
 
+        self.show_document(
+            FileData {
+                path: Some(canonical),
+                filename,
+                content,
+            },
+            ctx,
+        );
+        Ok(())
+    }
+
+    /// Makes `file` the open document, scrolled to the top.
+    fn show_document(&mut self, file: FileData, ctx: &egui::Context) {
         self.search_state.reset(&mut self.commonmark_cache);
-        self.current_file = Some(FileData {
-            path: Some(canonical.clone()),
-            filename: filename.clone(),
-            content,
-        });
 
-        // Reset scroll position to top for newly opened file
         self.current_scroll_offset = 0.0;
         self.pending_scroll_offset = Some(0.0);
         self.current_scroll_ratio = 0.0;
         self.pending_scroll_ratio = None;
 
         // Attach live file watcher
-        match FileWatcher::watch(&canonical, self.file_tx.clone(), ctx.clone()) {
-            Ok(watcher) => {
-                self.watcher = Some(watcher);
-            }
-            Err(e) => {
-                eprintln!("Warning: Failed to attach file watcher: {}", e);
-                self.watcher = None;
-            }
-        }
+        self.watcher = file.path.as_ref().and_then(|path| {
+            FileWatcher::watch(path, self.file_tx.clone(), ctx.clone())
+                .inspect_err(|e| eprintln!("Warning: Failed to attach file watcher: {e}"))
+                .ok()
+        });
 
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
             "{} - mdv v{}",
-            filename,
+            file.filename,
             env!("CARGO_PKG_VERSION")
         )));
-        Ok(())
+        self.current_file = Some(file);
     }
 
     /// Loads the file given on the command line, showing an error page if that fails.
     pub(super) fn open_initial_file(&mut self, path: &Path, ctx: &egui::Context) {
         if let Err(error) = self.load_file(path, ctx) {
-            self.current_file = Some(FileData {
-                path: None,
-                filename: "Cannot Open File".to_string(),
-                content: format!("# Cannot Open File\n\n```text\n{error}\n```\n"),
-            });
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                "Cannot Open File - mdv v{}",
-                env!("CARGO_PKG_VERSION")
-            )));
+            self.show_document(
+                FileData {
+                    path: None,
+                    filename: "Cannot Open File".to_string(),
+                    content: format!("# Cannot Open File\n\n```text\n{error}\n```\n"),
+                },
+                ctx,
+            );
         }
     }
 
@@ -90,6 +91,10 @@ impl MdvApp {
         };
         // A late event from a previously open file must not overwrite this one.
         if file.path.as_ref() != Some(&update.path) {
+            return;
+        }
+        // Saving without changes, or changing only metadata, also sends events.
+        if file.content == update.content {
             return;
         }
         file.content = update.content;
@@ -121,33 +126,39 @@ impl MdvApp {
     }
 
     pub fn go_back(&mut self, ctx: &egui::Context) -> bool {
-        if let Some(prev) = self.history.pop() {
-            if let Some(path) = prev.path {
-                match self.load_file(&path, ctx) {
-                    Ok(()) => {
-                        self.pending_scroll_ratio = Some(prev.scroll_ratio);
-                        self.pending_scroll_offset = None;
-                        self.set_toast(format!("Returned to {}", prev.filename));
-                        return true;
-                    }
-                    Err(error) => self.set_toast(error),
-                }
-            } else {
-                self.current_file = Some(FileData {
-                    path: None,
-                    filename: prev.filename.clone(),
-                    content: prev.content,
-                });
-                self.watcher = None;
-                self.pending_scroll_ratio = Some(prev.scroll_ratio);
-                self.pending_scroll_offset = None;
-                self.set_toast(format!("Returned to {}", prev.filename));
-                return true;
-            }
-        } else {
+        let Some(prev) = self.history.pop() else {
             self.set_toast("No previous document in history");
-        }
-        false
+            return false;
+        };
+        let reloaded = match &prev.path {
+            Some(path) => self.load_file(path, ctx),
+            None => Err(String::new()),
+        };
+        let toast = match reloaded {
+            Ok(()) => format!("Returned to {}", prev.filename),
+            // The file is gone or unreadable: show it as it was. If it comes
+            // back, the watcher updates it.
+            Err(_) => {
+                let toast = if prev.path.is_some() {
+                    format!("{} can't be read, showing the last version", prev.filename)
+                } else {
+                    format!("Returned to {}", prev.filename)
+                };
+                self.show_document(
+                    FileData {
+                        path: prev.path,
+                        filename: prev.filename,
+                        content: prev.content,
+                    },
+                    ctx,
+                );
+                toast
+            }
+        };
+        self.pending_scroll_ratio = Some(prev.scroll_ratio);
+        self.pending_scroll_offset = None;
+        self.set_toast(toast);
+        true
     }
 
     pub fn open_file_dialog(&mut self, ctx: &egui::Context) {
@@ -243,23 +254,11 @@ impl MdvApp {
             return;
         }
 
-        // Security check: Block scripts and binaries
         let ext = canonical
             .extension()
             .and_then(|e| e.to_str())
             .map(|e| e.to_lowercase())
             .unwrap_or_default();
-
-        const BLOCKED_EXTENSIONS: &[&str] = &[
-            "sh", "bash", "zsh", "bin", "run", "appimage", "desktop", "exe", "bat", "cmd", "vbs",
-            "ps1", "com", "msi",
-        ];
-        if BLOCKED_EXTENSIONS.contains(&ext.as_str()) {
-            self.set_toast(format!(
-                "Blocked for security: Opening .{ext} file is not allowed"
-            ));
-            return;
-        }
 
         // Markdown files -> open in mdv
         const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "txt"];
@@ -277,13 +276,53 @@ impl MdvApp {
                 }
             }
         } else {
-            // Other files (images, PDFs, documents) -> open in system default app
-            if let Err(e) = open::that(&canonical) {
-                self.set_toast(format!("Failed to open file: {}", e));
-            } else {
-                self.set_toast("Opened in system application");
+            // Other files -> open in system default app
+            match external_file_policy(&ext) {
+                ExternalFile::Safe => self.open_externally(&canonical),
+                ExternalFile::Ask => self.pending_external = Some(canonical),
+                ExternalFile::Blocked => self.set_toast(format!(
+                    "Blocked for security: Opening .{ext} file is not allowed"
+                )),
             }
         }
+    }
+
+    pub(super) fn open_externally(&mut self, path: &Path) {
+        if let Err(e) = open::that(path) {
+            self.set_toast(format!("Failed to open file: {}", e));
+        } else {
+            self.set_toast("Opened in system application");
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum ExternalFile {
+    /// Documents and media.
+    Safe,
+    /// Might run code, depending on the system's default application.
+    Ask,
+    /// Runs code when opened.
+    Blocked,
+}
+
+/// Decides whether a linked file may be opened, by its lowercase extension.
+pub(super) fn external_file_policy(ext: &str) -> ExternalFile {
+    const SAFE: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic", "pdf",
+        "epub", "docx", "xlsx", "pptx", "odt", "ods", "odp", "csv", "tsv", "log", "mp3", "wav",
+        "ogg", "flac", "m4a", "mp4", "webm", "mkv", "mov", "avi",
+    ];
+    const BLOCKED: &[&str] = &[
+        "sh", "bash", "zsh", "bin", "run", "appimage", "desktop", "exe", "bat", "cmd", "vbs",
+        "ps1", "com", "msi", "command", "tool", "terminal", "jar", "lnk", "scr", "hta",
+    ];
+    if SAFE.contains(&ext) {
+        ExternalFile::Safe
+    } else if BLOCKED.contains(&ext) {
+        ExternalFile::Blocked
+    } else {
+        ExternalFile::Ask
     }
 }
 

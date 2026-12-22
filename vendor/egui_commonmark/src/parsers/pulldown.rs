@@ -73,7 +73,6 @@ struct DefinitionList {
 }
 
 pub struct CommonMarkViewerInternal {
-    curr_table: usize,
     text_style: Style,
     list: List,
     link: Option<Link>,
@@ -117,7 +116,6 @@ pub(crate) struct CheckboxClickEvent {
 impl CommonMarkViewerInternal {
     pub fn new() -> Self {
         Self {
-            curr_table: 0,
             text_style: Style::default(),
             list: List::default(),
             link: None,
@@ -218,6 +216,33 @@ static FULL_RENDER_COUNTS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<Id, usize>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
+/// mdv: wraps `add_contents` so that it is shown with empty space around it.
+fn padded(
+    padding: egui::epaint::MarginF32,
+    add_contents: impl FnOnce(&mut Ui),
+) -> impl FnOnce(&mut Ui) {
+    move |ui| {
+        ui.add_space(padding.top);
+        let mut rect = ui.available_rect_before_wrap();
+        rect.min.x += padding.left;
+        rect.max.x -= padding.right;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add_contents);
+        ui.add_space(padding.bottom);
+    }
+}
+
+/// mdv: like [`padded`], for `ScrollArea::show_viewport`. The viewport passed on is
+/// relative to the document, so Y = 0 is its first line, below the padding.
+fn padded_viewport(
+    padding: egui::epaint::MarginF32,
+    add_contents: impl FnOnce(&mut Ui, egui::Rect),
+) -> impl FnOnce(&mut Ui, egui::Rect) {
+    move |ui, viewport| {
+        let viewport = viewport.translate(egui::vec2(0.0, -padding.top));
+        padded(padding, |ui| add_contents(ui, viewport))(ui);
+    }
+}
+
 impl CommonMarkViewerInternal {
     /// Be aware that this acquires egui::Context internally.
     /// If split Id is provided then split points will be populated
@@ -282,16 +307,24 @@ impl CommonMarkViewerInternal {
             ui.set_row_height(height);
 
             // Do a full render
+            let scroll_target = viewer_cache(cache, &options.source_id.unwrap_or(Id::NULL))
+                .scroll_to_id_target()
+                .map(ToOwned::to_owned);
             let content_origin_y = self.full_render(cache, options, text, record_id, max_width, ui);
 
             {
                 let vc = viewer_cache(cache, &options.source_id.unwrap_or(Id::NULL));
                 // deferral to make it consistent no matter whether the target is before or after the link
                 *vc.scroll_to_id_target_mut() = self.deferred_scroll_to_heading.take();
+                if ui.ctx().will_discard() && vc.scroll_to_id_target().is_none() {
+                    // mdv: headings may still move, so scroll again in the next pass.
+                    *vc.scroll_to_id_target_mut() = scroll_target;
+                }
             }
 
             if let Some(source_id) = split_points_id {
-                if self.any_image_loading {
+                // mdv: new tables ask for a second pass, as their size is not known yet.
+                if self.any_image_loading || ui.ctx().will_discard() {
                     // Images are still loading — split points are unreliable.
                     // Discard and leave page_size = None so the full render repeats
                     // next frame (the image loader triggers the repaint automatically).
@@ -454,6 +487,9 @@ impl CommonMarkViewerInternal {
         if let Some(margin) = scroll_options.content_margin {
             scroll_area = scroll_area.content_margin(margin);
         }
+        if let Some(offset) = scroll_options.vertical_scroll_offset {
+            scroll_area = scroll_area.vertical_scroll_offset(offset);
+        }
 
         scroll_area
     }
@@ -466,7 +502,17 @@ impl CommonMarkViewerInternal {
         options: &CommonMarkOptions,
         scroll_options: &crate::CommonMarkScrollOptions,
         text: &str,
-    ) {
+    ) -> egui::scroll_area::ScrollAreaOutput<()> {
+        let padding = scroll_options.padding;
+        {
+            let vc = viewer_cache(cache, &source_id);
+            if vc.layout_key != scroll_options.layout_key {
+                vc.layout_key = scroll_options.layout_key;
+                vc.page_size = None;
+                vc.split_points.clear();
+                vc.heading_y_positions.clear();
+            }
+        }
         let available_size = ui.available_size();
         let scroll_id = source_id.with("_scroll_area");
 
@@ -488,7 +534,7 @@ impl CommonMarkViewerInternal {
                 rebuild
             };
 
-            Self::create_scroll_area(scroll_id, scroll_options).show(ui, |ui| {
+            let contents = padded(padding, |ui: &mut Ui| {
                 // Capture viewport top before content is placed; `clip_rect`
                 // already reflects the current scroll position.
                 #[cfg(feature = "regex")]
@@ -514,20 +560,22 @@ impl CommonMarkViewerInternal {
                         .last_viewport_top_y = viewport_top_y;
                 }
             });
-            return;
+            return Self::create_scroll_area(scroll_id, scroll_options).show(ui, contents);
         }
 
         // If the viewer cache is invalidated, force a full render.
         // Extract page_size in a short scope so `cache` is free for the else closure.
         let page_size = viewer_cache(cache, &source_id).page_size;
         let Some(page_size) = page_size else {
-            Self::create_scroll_area(scroll_id, scroll_options).show(ui, |ui| {
+            let contents = padded(padding, |ui: &mut Ui| {
                 apply_pending_scroll_delta(viewer_cache(cache, &source_id), ui);
                 self.show(ui, cache, options, text, Some(source_id));
             });
+            let output =
+                Self::create_scroll_area(scroll_id, scroll_options).show(ui, contents);
 
             viewer_cache(cache, &source_id).available_size = available_size;
-            return;
+            return output;
         };
 
         // Try to fulfil a pending scroll-to-active-match directly from the
@@ -635,7 +683,7 @@ impl CommonMarkViewerInternal {
             None
         };
 
-        Self::create_scroll_area(scroll_id, scroll_options).show_viewport(ui, |ui, viewport| {
+        let contents = padded_viewport(padding, |ui: &mut Ui, viewport: egui::Rect| {
             if let Some(y) = pending_scroll_y {
                 // heading_y_positions stores virtual y (content-relative, 0 = top).
                 // Inside show_viewport, next_widget_position().y = screen_top − scroll.
@@ -799,6 +847,8 @@ impl CommonMarkViewerInternal {
                 });
             });
         });
+        let output =
+            Self::create_scroll_area(scroll_id, scroll_options).show_viewport(ui, contents);
 
         // If any image in this render reported zero height, split points are stale.
         // Discard them so the next frame falls back to a full render.
@@ -842,6 +892,8 @@ impl CommonMarkViewerInternal {
                 vc.heading_y_positions.clear();
             }
         }
+
+        output
     }
 
     #[cfg(feature = "regex")]
@@ -1128,8 +1180,13 @@ impl CommonMarkViewerInternal {
         if self.is_table {
             self.line.try_insert_start(ui);
 
-            let id = ui.make_persistent_id(("_table", self.curr_table));
-            self.curr_table += 1;
+            // mdv: identify the table by its place in the source, not by its order among
+            // the tables drawn this frame, so that a partial render finds the column
+            // sizes the full render has worked out. A new layout starts from scratch.
+            let source_id = options.source_id.unwrap_or(Id::NULL);
+            let table_start = events.peek().map_or(0, |(_, (_, src_span))| src_span.start);
+            let layout_key = viewer_cache(cache, &source_id).layout_key;
+            let id = source_id.with(("_table", table_start, layout_key));
 
             // egui's `ScrollArea` consumes `scroll_to_rect` calls for BOTH dimensions
             // (see egui source: "We always take both scroll targets regardless of
@@ -1144,7 +1201,7 @@ impl CommonMarkViewerInternal {
             #[cfg(feature = "regex")]
             let scratch_start = self.search_match_ys_scratch.len();
 
-            egui::Frame::group(ui.style()).show(ui, |ui| {
+            let show_table = |ui: &mut Ui| {
                 let Table { header, rows } = parse_table(events);
 
                 ui.spacing_mut().scroll.content_margin.bottom = ui.spacing().scroll.bar_width as i8;
@@ -1204,6 +1261,9 @@ impl CommonMarkViewerInternal {
                                 }
                             });
                     });
+            };
+            ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+                egui::Frame::group(ui.style()).show(ui, show_table);
             });
 
             // If the active-match scroll was satisfied inside the table, the
@@ -1332,11 +1392,11 @@ impl CommonMarkViewerInternal {
         options: &CommonMarkOptions,
     ) {
         if let Some(image) = &mut self.image {
-            image.push_alt_text(self.text_style.to_richtext(ui, &text), src_span);
+            image.push_alt_text(self.text_style.to_richtext(ui, options, &text), src_span);
         } else if let Some(block) = &mut self.code_block {
             block.push_text(&text, src_span);
         } else if let Some(link) = &mut self.link {
-            link.push_text(self.text_style.to_richtext(ui, &text), src_span);
+            link.push_text(self.text_style.to_richtext(ui, options, &text), src_span);
         } else {
             self.event_label(text, src_span, ui, cache, options);
         }
@@ -1352,7 +1412,7 @@ impl CommonMarkViewerInternal {
         cache: &mut CommonMarkCache,
         options: &CommonMarkOptions,
     ) {
-        let rich_text = self.text_style.to_richtext(ui, &text);
+        let rich_text = self.text_style.to_richtext(ui, options, &text);
         ui.label(rich_text);
     }
 
@@ -1365,7 +1425,7 @@ impl CommonMarkViewerInternal {
         cache: &mut CommonMarkCache,
         options: &CommonMarkOptions,
     ) {
-        let rich_text = self.text_style.to_richtext(ui, &text);
+        let rich_text = self.text_style.to_richtext(ui, options, &text);
 
         let vc = viewer_cache(cache, &options.source_id.unwrap_or(Id::NULL));
         let search_cache = &mut vc.search_cache;
@@ -1598,10 +1658,10 @@ impl CommonMarkViewerInternal {
                     let y = start_pos.y - self.content_origin_y;
                     let vc = viewer_cache(cache, &source_id);
                     if let Some(ref eid) = explicit_id {
-                        vc.heading_y_positions.insert(eid.clone(), y);
+                        vc.heading_y_positions.entry(eid.clone()).or_insert(y);
                     }
                     if !slug.is_empty() {
-                        vc.heading_y_positions.insert(slug.clone(), y);
+                        vc.heading_y_positions.entry(slug).or_insert(y);
                     }
                 }
             }

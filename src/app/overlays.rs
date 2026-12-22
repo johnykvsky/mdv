@@ -121,7 +121,7 @@ impl MdvApp {
                     }
 
                     ui.label(RichText::new("Esc").strong().monospace());
-                    ui.label("Close Dialog / Exit Zen / Close mdv");
+                    ui.label("Close Dialog / Leave Source Text / Exit Zen / Close mdv");
                     ui.end_row();
                 });
 
@@ -148,6 +148,37 @@ impl MdvApp {
 
         if !open || should_close {
             self.show_shortcuts_modal = false;
+        }
+    }
+
+    /// Asks before opening a linked file that might run code.
+    pub(super) fn render_open_confirmation(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.pending_external.clone() else {
+            return;
+        };
+        let mut open = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(Id::unique("open_confirmation")).show(ctx, |ui| {
+            ui.set_max_width(440.0);
+            ui.heading("Open this file?");
+            ui.add_space(8.0);
+            ui.label(RichText::new(path.display().to_string()).monospace());
+            ui.add_space(8.0);
+            ui.label(
+                "It will open in your system's default application. \
+                 Depending on the file, this could run a program.",
+            );
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                cancel = ui.button("Cancel").clicked();
+                open = ui.button("Open").clicked();
+            });
+        });
+        if open {
+            self.open_externally(&path);
+        }
+        if open || cancel || modal.should_close() {
+            self.pending_external = None;
         }
     }
 

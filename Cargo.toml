@@ -1,12 +1,13 @@
 [package]
 name = "mdv"
-version = "0.2.13"
+version = "0.2.14"
 description = "Native cross-platform distraction-free Markdown Focus Viewer"
 authors = ["johnykvsky"]
 edition = "2024"
+license = "MIT"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow"] }
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "persistence"] }
 egui = "0.38"
 egui_commonmark = { version = "0.27", features = ["better_syntax_highlighting", "load-images"] }
 egui_extras = { version = "0.38", features = ["image"] }
@@ -18,6 +19,7 @@ urlencoding = "2.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wayland", "x11"] }
+zbus = "5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

@@ -272,6 +272,14 @@ fn test_dir(name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+/// A context with the app's fonts and colors.
+fn app_context() -> egui::Context {
+    let ctx = egui::Context::default();
+    theme::setup_custom_fonts(&ctx);
+    theme::install_palettes(&ctx);
+    ctx
+}
+
 /// Renders the document panel headlessly for a few frames.
 fn render_frames(app: &mut MdvApp, ctx: &egui::Context, frames: usize) {
     for frame in 0..frames {
@@ -325,7 +333,7 @@ fn test_reload_during_source_search_refreshes_matches() {
         !app.search_state.should_scroll_source,
         "reload must not move the view"
     );
-    render_frames(&mut app, &egui::Context::default(), 2);
+    render_frames(&mut app, &app_context(), 2);
 }
 
 #[test]
@@ -380,7 +388,7 @@ fn test_link_to_heading_in_other_file_scrolls_there() {
         format!("# B\n\n{filler}## Target\n\n{filler}"),
     )
     .unwrap();
-    let ctx = egui::Context::default();
+    let ctx = app_context();
     let mut app = MdvApp::default();
     app.load_file(&dir.join("a.md"), &ctx).unwrap();
 
@@ -400,7 +408,7 @@ fn test_failed_open_keeps_document_and_reports_error() {
     let dir = test_dir("unreadable");
     std::fs::write(dir.join("a.md"), "# A\n").unwrap();
     std::fs::write(dir.join("binary.md"), [0xff, 0xfe, 0x00]).unwrap();
-    let ctx = egui::Context::default();
+    let ctx = app_context();
     let mut app = MdvApp::default();
     app.load_file(&dir.join("a.md"), &ctx).unwrap();
 
@@ -410,4 +418,444 @@ fn test_failed_open_keeps_document_and_reports_error() {
     assert!(app.history.is_empty());
     assert!(app.toast.as_ref().unwrap().0.starts_with("Failed to read"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Runs one frame with keyboard shortcuts, the document and dialogs.
+fn run_frame(
+    app: &mut MdvApp,
+    ctx: &egui::Context,
+    time: f64,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 600.0),
+        )),
+        time: Some(time),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        let ctx = ui.ctx().clone();
+        app.handle_shortcuts(&ctx);
+        app.render_document(ui, &ctx);
+        app.render_open_confirmation(&ctx);
+    });
+    output.textures_delta.clear();
+    output
+}
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn collect_texts(shape: &egui::Shape, texts: &mut Vec<egui::epaint::TextShape>) {
+    match shape {
+        egui::Shape::Text(text) => texts.push(text.clone()),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_texts(s, texts)),
+        _ => {}
+    }
+}
+
+/// Text and position of everything visible in the frame.
+fn visible_texts(output: &egui::FullOutput) -> Vec<(i32, i32, String)> {
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        let mut found = Vec::new();
+        collect_texts(&clipped.shape, &mut found);
+        found.retain(|t| t.visual_bounding_rect().intersects(clipped.clip_rect));
+        texts.extend(found);
+    }
+    let mut texts: Vec<_> = texts
+        .iter()
+        .filter(|t| !t.galley.text().trim().is_empty())
+        .map(|t| {
+            (
+                t.pos.y.round() as i32,
+                t.pos.x.round() as i32,
+                t.galley.text().to_owned(),
+            )
+        })
+        .collect();
+    texts.sort();
+    texts
+}
+
+fn app_with(content: &str) -> MdvApp {
+    MdvApp {
+        current_file: Some(FileData {
+            path: None,
+            filename: "doc.md".to_string(),
+            content: content.to_string(),
+        }),
+        ..Default::default()
+    }
+}
+
+/// Laying out only the visible part must give the same picture as laying out everything.
+fn check_partial_layout(width_mode: WidthMode) {
+    let doc = [
+        include_str!("../../SAMPLE.md"),
+        include_str!("../../README.md"),
+    ]
+    .join("\n\n")
+    // An image that finishes loading during the test would change the height.
+    .replace("![Screenshot](mdv.jpg)", "");
+    let ctx = app_context();
+    let mut app = app_with(&doc);
+    app.width_mode = width_mode;
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    run_frame(&mut app, &ctx, 0.1, vec![]);
+    let height = app.max_scroll_offset;
+    assert!(height > 3000.0, "height: {height}");
+
+    for step in 0..=40 {
+        let offset = (height * step as f32 / 40.0).round();
+        app.pending_scroll_offset = Some(offset);
+        let partial = run_frame(&mut app, &ctx, 1.0 + step as f64, vec![]);
+        assert_eq!(app.max_scroll_offset, height);
+
+        // Without cached positions the whole document is laid out.
+        app.commonmark_cache.clear_viewer(&preview_id());
+        app.pending_scroll_offset = Some(offset);
+        let full = run_frame(&mut app, &ctx, 1.5 + step as f64, vec![]);
+        assert_eq!(visible_texts(&partial), visible_texts(&full), "at {offset}");
+    }
+}
+
+#[test]
+fn test_partial_layout_matches_full_layout() {
+    check_partial_layout(WidthMode::Full);
+}
+
+#[test]
+fn test_partial_layout_matches_full_layout_centered() {
+    check_partial_layout(WidthMode::Centered);
+}
+
+#[test]
+fn test_layout_follows_reload_and_font_size() {
+    let ctx = app_context();
+    let mut app = app_with(&"one\n\n".repeat(200));
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    let before = app.max_scroll_offset;
+
+    app.current_file.as_mut().unwrap().content = "two\n\n".repeat(400);
+    let output = run_frame(&mut app, &ctx, 0.1, vec![]);
+    let doubled = app.max_scroll_offset;
+    assert!(doubled > before * 1.8, "{before} -> {doubled}");
+    assert!(visible_texts(&output).iter().all(|(_, _, t)| t == "two"));
+
+    app.font_size = 24.0;
+    run_frame(&mut app, &ctx, 0.2, vec![]);
+    assert!(app.max_scroll_offset > doubled * 1.1);
+}
+
+#[test]
+fn test_search_scrolls_to_far_match() {
+    let ctx = app_context();
+    let filler = "paragraph\n\n".repeat(300);
+    let mut app = app_with(&format!("{filler}needle\n\n{filler}"));
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    app.search_state.is_open = true;
+    app.search_state.query = "needle".to_string();
+    app.perform_search();
+    let mut output = None;
+    for i in 1..20 {
+        output = Some(run_frame(&mut app, &ctx, i as f64 * 0.1, vec![]));
+    }
+    let texts = visible_texts(&output.unwrap());
+    let y = texts.iter().find(|(_, _, t)| t == "needle").map(|t| t.0);
+    assert!(y.is_some_and(|y| (100..500).contains(&y)), "y: {y:?}");
+}
+
+#[test]
+fn test_view_toggle_keeps_relative_position() {
+    let ctx = app_context();
+    let mut app = app_with(&"# Title\n\nSome text\n\n".repeat(200));
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    app.pending_scroll_offset = Some(app.max_scroll_offset / 2.0);
+    run_frame(&mut app, &ctx, 0.1, vec![]);
+    let preview_height = app.max_scroll_offset;
+
+    app.toggle_view();
+    run_frame(&mut app, &ctx, 0.2, vec![]);
+    run_frame(&mut app, &ctx, 0.3, vec![]);
+
+    assert_ne!(app.max_scroll_offset, preview_height);
+    let ratio = app.current_scroll_offset / app.max_scroll_offset;
+    assert!((ratio - 0.5).abs() < 0.01, "ratio: {ratio}");
+}
+
+#[test]
+fn test_shortcuts_work_after_click_in_source() {
+    let ctx = app_context();
+    let mut app = app_with(&"line of text\n".repeat(500));
+    app.view_mode = ViewMode::Source;
+    let none = egui::Modifiers::NONE;
+    let pos = egui::pos2(200.0, 100.0);
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: none,
+    };
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    run_frame(&mut app, &ctx, 0.1, vec![egui::Event::PointerMoved(pos)]);
+    run_frame(&mut app, &ctx, 0.2, vec![click(true)]);
+    run_frame(&mut app, &ctx, 0.3, vec![click(false)]);
+    assert!(app.source_focused);
+
+    run_frame(&mut app, &ctx, 0.4, vec![key(egui::Key::PageDown, none)]);
+    assert!(app.current_scroll_offset > 300.0);
+    let offset = app.current_scroll_offset;
+    run_frame(&mut app, &ctx, 0.5, vec![key(egui::Key::ArrowDown, none)]);
+    run_frame(&mut app, &ctx, 0.6, vec![]);
+    assert_eq!(app.current_scroll_offset, offset + 48.0);
+    run_frame(&mut app, &ctx, 0.7, vec![key(egui::Key::W, none)]);
+    assert_eq!(app.width_mode, WidthMode::Centered);
+
+    // The first Esc only leaves the text, the second one closes the window.
+    let closes = |output: &egui::FullOutput| {
+        output
+            .viewport_output
+            .values()
+            .any(|v| v.commands.contains(&egui::ViewportCommand::Close))
+    };
+    let output = run_frame(&mut app, &ctx, 0.8, vec![key(egui::Key::Escape, none)]);
+    assert!(!closes(&output));
+    assert!(!app.source_focused);
+    let output = run_frame(&mut app, &ctx, 0.9, vec![key(egui::Key::Escape, none)]);
+    assert!(closes(&output));
+}
+
+#[test]
+fn test_tab_toggles_view_repeatedly() {
+    let ctx = app_context();
+    let mut app = app_with("# Hello");
+    for (i, expected) in [ViewMode::Source, ViewMode::Preview, ViewMode::Source]
+        .into_iter()
+        .enumerate()
+    {
+        let tab = key(egui::Key::Tab, egui::Modifiers::NONE);
+        run_frame(&mut app, &ctx, i as f64, vec![tab]);
+        run_frame(&mut app, &ctx, i as f64 + 0.5, vec![]);
+        assert_eq!(app.view_mode, expected);
+    }
+}
+
+#[test]
+fn test_images_load_relative_to_document() {
+    let dir = test_dir("images");
+    std::fs::create_dir(dir.join("my pics")).unwrap();
+    let icon = concat!(env!("CARGO_MANIFEST_DIR"), "/icons/128x128.png");
+    std::fs::copy(icon, dir.join("my pics/a.png")).unwrap();
+    let absolute = dir.join("my%20pics/a.png").display().to_string();
+    for link in ["my%20pics/a.png", "./my%20pics/a.png", &absolute] {
+        std::fs::write(dir.join("a.md"), format!("![p]({link})\n")).unwrap();
+        let ctx = app_context();
+        let mut app = MdvApp::default();
+        app.load_file(&dir.join("a.md"), &ctx).unwrap();
+        let mut drawn = false;
+        for i in 0..100 {
+            let output = run_frame(&mut app, &ctx, i as f64 * 0.1, vec![]);
+            drawn = output.shapes.iter().any(|s| {
+                let size = s.shape.visual_bounding_rect().size();
+                s.shape.texture_id() != egui::TextureId::default() && size.x >= 128.0
+            });
+            if drawn {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(drawn, "{link}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_bold_text_uses_bold_font() {
+    let ctx = app_context();
+    let mut app = app_with("# Title\n\nplain **strong** **`code`**\n");
+    for (mode, bold) in [
+        (FontMode::Sans, theme::sans_bold()),
+        (FontMode::Mono, theme::mono_bold()),
+    ] {
+        app.font_mode = mode;
+        let output = run_frame(&mut app, &ctx, 0.0, vec![]);
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        let family = |text: &str| {
+            let shape = texts.iter().find(|t| t.galley.text() == text).unwrap();
+            shape.galley.job.sections[0].format.font_id.family.clone()
+        };
+        assert_eq!(family("Title"), bold);
+        assert_eq!(family("strong"), bold);
+        assert_eq!(family("code"), theme::mono_bold());
+        assert_ne!(family("plain "), bold);
+    }
+}
+
+#[test]
+fn test_back_to_missing_file_shows_last_version() {
+    let dir = test_dir("back");
+    std::fs::write(dir.join("a.md"), "# A\n").unwrap();
+    std::fs::write(dir.join("b.md"), "# B\n").unwrap();
+    let ctx = app_context();
+    let mut app = MdvApp::default();
+    app.load_file(&dir.join("a.md"), &ctx).unwrap();
+    app.navigate_to(&dir.join("b.md"), &ctx);
+    std::fs::remove_file(dir.join("a.md")).unwrap();
+
+    assert!(app.go_back(&ctx));
+
+    let file = app.current_file.as_ref().unwrap();
+    assert_eq!(file.content, "# A\n");
+    assert_eq!(file.path, Some(dir.join("a.md")));
+    assert!(app.toast.as_ref().unwrap().0.contains("last version"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_back_to_error_page_resets_title_and_search() {
+    let dir = test_dir("errorpage");
+    std::fs::write(dir.join("a.md"), "# A\n").unwrap();
+    let ctx = app_context();
+    let mut app = MdvApp::default();
+    app.open_initial_file(&dir.join("missing.md"), &ctx);
+    app.navigate_to(&dir.join("a.md"), &ctx);
+    app.search_state.is_open = true;
+    app.search_state.query = "A".to_string();
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+
+    assert!(app.go_back(&ctx));
+
+    assert!(!app.search_state.is_open);
+    let output = run_frame(&mut app, &ctx, 0.1, vec![]);
+    let title = format!("Cannot Open File - mdv v{}", env!("CARGO_PKG_VERSION"));
+    assert!(output.viewport_output.values().any(|v| {
+        v.commands
+            .contains(&egui::ViewportCommand::Title(title.clone()))
+    }));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_unchanged_reload_is_silent() {
+    let path = PathBuf::from("/virtual/doc.md");
+    let mut app = app_with("same");
+    app.current_file.as_mut().unwrap().path = Some(path.clone());
+
+    let update = |content: &str| FileUpdate {
+        path: path.clone(),
+        content: content.to_string(),
+    };
+    app.apply_file_update(update("same"));
+    assert!(app.toast.is_none());
+    app.apply_file_update(update("changed"));
+    assert!(app.toast.is_some());
+}
+
+#[test]
+fn test_linked_files_that_can_run_code_are_not_opened() {
+    use super::document::{ExternalFile, external_file_policy};
+    assert_eq!(external_file_policy("pdf"), ExternalFile::Safe);
+    assert_eq!(external_file_policy("command"), ExternalFile::Blocked);
+    assert_eq!(external_file_policy("jar"), ExternalFile::Blocked);
+    assert_eq!(external_file_policy("py"), ExternalFile::Ask);
+    assert_eq!(external_file_policy(""), ExternalFile::Ask);
+
+    let dir = test_dir("links");
+    std::fs::write(dir.join("a.md"), "# A\n").unwrap();
+    std::fs::write(dir.join("setup.command"), "").unwrap();
+    std::fs::write(dir.join("tool"), "").unwrap();
+    let ctx = app_context();
+    let mut app = MdvApp::default();
+    app.load_file(&dir.join("a.md"), &ctx).unwrap();
+
+    app.handle_link_click("setup.command", &ctx);
+    assert!(app.toast.as_ref().unwrap().0.starts_with("Blocked"));
+    assert!(app.pending_external.is_none());
+
+    app.handle_link_click("tool", &ctx);
+    assert_eq!(app.pending_external, Some(dir.join("tool")));
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    let escape = key(egui::Key::Escape, egui::Modifiers::NONE);
+    run_frame(&mut app, &ctx, 0.1, vec![escape]);
+    assert!(app.pending_external.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[derive(Default)]
+struct MemoryStorage(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for MemoryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn test_settings_survive_restart() {
+    let mut storage = MemoryStorage::default();
+    MdvApp {
+        theme_mode: ThemeMode::Light,
+        font_mode: FontMode::Mono,
+        width_mode: WidthMode::Centered,
+        font_size: 20.0,
+        word_wrap: false,
+        ..Default::default()
+    }
+    .save_settings(&mut storage);
+
+    let mut app = MdvApp::default();
+    app.load_settings(&storage);
+    assert_eq!(app.theme_mode, ThemeMode::Light);
+    assert_eq!(app.font_mode, FontMode::Mono);
+    assert_eq!(app.width_mode, WidthMode::Centered);
+    assert_eq!(app.font_size, 20.0);
+    assert!(!app.word_wrap);
+
+    // Damaged values are ignored.
+    storage.0.insert("font_size".into(), "900".into());
+    storage.0.insert("theme".into(), "pink".into());
+    let mut app = MdvApp::default();
+    app.load_settings(&storage);
+    assert_eq!(app.font_size, 16.0);
+    assert_eq!(app.theme_mode, ThemeMode::Auto);
+}
+
+#[test]
+fn test_system_theme_change_uses_own_palettes() {
+    let ctx = app_context();
+    ctx.set_theme(egui::ThemePreference::System);
+    for (theme, expected) in [
+        (egui::Theme::Dark, MdvApp::dark_visuals()),
+        (egui::Theme::Light, MdvApp::light_visuals()),
+    ] {
+        let input = egui::RawInput {
+            system_theme: Some(theme),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            assert_eq!(ui.visuals().panel_fill, expected.panel_fill);
+        })
+        .drop_without_applying_deltas();
+    }
 }

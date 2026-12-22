@@ -1,6 +1,6 @@
 //! Light / dark palettes and embedded fonts.
 
-use egui::Color32;
+use egui::{Color32, FontFamily, Theme, ThemePreference};
 
 use super::{MdvApp, ThemeMode};
 
@@ -24,22 +24,11 @@ impl MdvApp {
     }
 
     pub fn apply_theme(&self, ctx: &egui::Context) {
-        match self.theme_mode {
-            ThemeMode::Auto => {
-                let is_light = ctx.system_theme() == Some(egui::Theme::Light);
-                if is_light {
-                    ctx.set_visuals(Self::light_visuals());
-                } else {
-                    ctx.set_visuals(Self::dark_visuals());
-                }
-            }
-            ThemeMode::Light => {
-                ctx.set_visuals(Self::light_visuals());
-            }
-            ThemeMode::Dark => {
-                ctx.set_visuals(Self::dark_visuals());
-            }
-        }
+        ctx.set_theme(match self.theme_mode {
+            ThemeMode::Auto => auto_theme(),
+            ThemeMode::Light => ThemePreference::Light,
+            ThemeMode::Dark => ThemePreference::Dark,
+        });
     }
 
     pub(super) fn dark_visuals() -> egui::Visuals {
@@ -56,6 +45,31 @@ impl MdvApp {
         visuals.window_fill = Color32::from_rgb(255, 255, 255);
         visuals
     }
+}
+
+/// Sets the colors egui uses while its light or dark theme is active.
+pub(super) fn install_palettes(ctx: &egui::Context) {
+    ctx.set_visuals_of(Theme::Light, MdvApp::light_visuals());
+    ctx.set_visuals_of(Theme::Dark, MdvApp::dark_visuals());
+}
+
+/// egui follows the system theme by itself, except on Linux where it is not told.
+fn auto_theme() -> ThemePreference {
+    #[cfg(target_os = "linux")]
+    if let Some(theme) = crate::system_theme::current() {
+        return theme.into();
+    }
+    ThemePreference::System
+}
+
+/// Bold variant of the proportional font.
+pub(super) fn sans_bold() -> FontFamily {
+    FontFamily::Name("SansBold".into())
+}
+
+/// Bold variant of the monospace font.
+pub(super) fn mono_bold() -> FontFamily {
+    FontFamily::Name("MonoBold".into())
 }
 
 pub(super) fn setup_custom_fonts(ctx: &egui::Context) {
@@ -118,6 +132,16 @@ pub(super) fn setup_custom_fonts(ctx: &egui::Context) {
         .or_default();
     mono_family.insert(0, "JetBrainsMonoNL-Regular".to_owned());
     mono_family.push("Phosphor".to_owned());
+
+    // Bold families: same fallbacks as the regular ones, with the bold font first
+    for (bold_family, bold_font, regular_family) in [
+        (sans_bold(), "SourceSans3-Bold", FontFamily::Proportional),
+        (mono_bold(), "JetBrainsMonoNL-Bold", FontFamily::Monospace),
+    ] {
+        let mut names = fonts.families[&regular_family].clone();
+        names.insert(0, bold_font.to_owned());
+        fonts.families.insert(bold_family, names);
+    }
 
     ctx.set_fonts(fonts);
 }

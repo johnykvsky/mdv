@@ -324,6 +324,8 @@ impl SearchCache {
 pub struct ViewerCache {
     pub available_size: Vec2,
     pub page_size: Option<Vec2>,
+    /// mdv: the `layout_key` the cached positions below were computed for.
+    pub layout_key: u64,
     /// One [`SplitPoint`] per top-level block at a safe renderer restart
     /// boundary, in document order.
     pub split_points: Vec<SplitPoint>,

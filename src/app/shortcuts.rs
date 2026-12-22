@@ -3,10 +3,24 @@
 use egui::{Key, PointerButton};
 
 use super::MdvApp;
+use super::settings::{DEFAULT_FONT_SIZE, FONT_SIZES};
 
 impl MdvApp {
     pub fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let wants_keyboard = ctx.egui_wants_keyboard_input();
+        // Nothing else reacts while a question is waiting for an answer.
+        if self.pending_external.is_some() {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.pending_external = None;
+            }
+            return;
+        }
+
+        // The source view is read-only: a click there (e.g. to select text) takes
+        // keyboard focus, but must not turn off the shortcuts.
+        let source_focused = self.source_focused;
+        let wants_keyboard = ctx.egui_wants_keyboard_input() && !source_focused;
+        // Shift + arrows / Home / End extend the selection in the source view.
+        let selecting = source_focused && ctx.input(|i| i.modifiers.shift);
         let mut do_escape = false;
         let mut scroll_arrow_delta = 0.0;
         let mut scroll_page_delta = 0.0;
@@ -60,7 +74,7 @@ impl MdvApp {
             }
 
             // Keyboard document scrolling: ArrowUp / ArrowDown, PageUp / PageDown, Home / End
-            if !self.show_shortcuts_modal && !wants_keyboard {
+            if !self.show_shortcuts_modal && !wants_keyboard && !selecting {
                 let up_presses = if !i.modifiers.command && !i.modifiers.alt {
                     i.num_presses(Key::ArrowUp)
                 } else {
@@ -170,6 +184,21 @@ impl MdvApp {
             }
         });
 
+        // The keys scroll the page, so they must not move the text cursor as well.
+        if source_focused && !selecting {
+            ctx.input_mut(|i| {
+                i.events.retain(|event| {
+                    !matches!(
+                        event,
+                        egui::Event::Key {
+                            key: Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End,
+                            ..
+                        }
+                    )
+                });
+            });
+        }
+
         // 2. Safely execute actions OUTSIDE ctx.input lock
         if do_close_window {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -181,6 +210,8 @@ impl MdvApp {
                 self.search_state.reset(&mut self.commonmark_cache);
             } else if self.show_shortcuts_modal {
                 self.show_shortcuts_modal = false;
+            } else if source_focused {
+                // egui takes the focus away; only the next Esc leaves or closes.
             } else if self.is_zen_mode {
                 self.toggle_zen_mode();
             } else {
@@ -232,6 +263,8 @@ impl MdvApp {
         }
         if do_toggle_view && self.current_file.is_some() {
             self.toggle_view();
+            // Tab would also move the focus to a button, which then blocks shortcuts.
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         if do_toggle_width {
             self.toggle_width();
@@ -255,11 +288,12 @@ impl MdvApp {
             self.show_shortcuts_modal = !self.show_shortcuts_modal;
         }
         if font_delta != 0.0 {
-            self.font_size = (self.font_size + font_delta).clamp(10.0, 32.0);
+            self.font_size =
+                (self.font_size + font_delta).clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
             self.set_toast(format!("Font Size: {:.0}px", self.font_size));
         } else if font_reset {
-            self.font_size = 16.0;
-            self.set_toast("Font Size: 16px (Reset)");
+            self.font_size = DEFAULT_FONT_SIZE;
+            self.set_toast(format!("Font Size: {DEFAULT_FONT_SIZE:.0}px (Reset)"));
         }
     }
 }

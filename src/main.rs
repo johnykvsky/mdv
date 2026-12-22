@@ -1,11 +1,14 @@
 mod app;
+mod cli;
 mod icons;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+mod system_theme;
 mod watcher;
 
 use app::MdvApp;
-use std::path::PathBuf;
+use std::path::Path;
 
 #[cfg(not(target_os = "linux"))]
 fn ensure_window_focus() {}
@@ -62,61 +65,39 @@ fn load_icon() -> Option<egui::IconData> {
     None
 }
 
-fn resolve_path(arg: &str) -> PathBuf {
-    let clean = arg.trim();
-
-    // Strip "file://" URI scheme and decode percent-encoded URLs (common when launched via file managers)
-    let path_str = if let Some(stripped) = clean.strip_prefix("file://") {
-        urlencoding::decode(stripped)
-            .map(|c| c.into_owned())
-            .unwrap_or_else(|_| stripped.to_string())
-    } else {
-        clean.to_string()
-    };
-
-    if let Some(stripped) = path_str.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(stripped);
-        }
-    } else if path_str == "~"
-        && let Ok(home) = std::env::var("HOME")
-    {
-        return PathBuf::from(home);
+/// A window shows one document, so further files each get their own process.
+fn open_in_new_window(file: &Path) {
+    let result = std::env::current_exe()
+        .and_then(|exe| std::process::Command::new(exe).arg("--").arg(file).spawn());
+    if let Err(error) = result {
+        eprintln!("mdv: cannot open {}: {error}", file.display());
     }
-    PathBuf::from(path_str)
 }
 
 fn main() -> eframe::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-
-    // Standard CLI flags
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("mdv — Native Markdown Focus Viewer\n");
-        println!("Usage: mdv [OPTIONS] [PATH/TO/FILE.md]\n");
-        println!("Arguments:");
-        println!("  [FILE]        Markdown file to view (relative, absolute, or ~/path)");
-        println!("\nOptions:");
-        println!("  -h, --help    Print this help information and exit");
-        println!("  -v, --version Print version information and exit\n");
-        println!("Examples:");
-        println!("  mdv README.md");
-        println!("  mdv ~/notes/meeting.md");
-        println!("  mdv /var/log/report.md");
-        return Ok(());
-    }
-
-    if args.iter().any(|a| a == "-v" || a == "--version") {
-        println!("mdv v{}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-
-    let mut target_file: Option<PathBuf> = None;
-    for arg in args.into_iter().skip(1) {
-        if !arg.starts_with('-') {
-            target_file = Some(resolve_path(&arg));
-            break;
+    let files = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(cli::Command::Help) => {
+            println!("{}", cli::HELP);
+            return Ok(());
         }
+        Ok(cli::Command::Version) => {
+            println!("mdv v{}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Ok(cli::Command::Open(files)) => files,
+        Err(error) => {
+            eprintln!("mdv: {error}");
+            std::process::exit(2);
+        }
+    };
+    let mut files = files.into_iter();
+    let target_file = files.next();
+    for file in files {
+        open_in_new_window(&file);
     }
+
+    #[cfg(target_os = "linux")]
+    system_theme::start();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1020.0, 720.0])
@@ -132,6 +113,8 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        // Only view settings are remembered (see app/settings.rs).
+        persist_window: false,
         ..Default::default()
     };
 
@@ -149,41 +132,10 @@ fn main() -> eframe::Result<()> {
                 macos::install_delegate_handler();
                 macos::set_egui_context(&cc.egui_ctx);
             }
+            #[cfg(target_os = "linux")]
+            system_theme::set_egui_context(&cc.egui_ctx);
             let app = MdvApp::new(cc, target_file);
             Ok(Box::new(app))
         }),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_resolve_path_standard() {
-        assert_eq!(resolve_path("sample.md"), PathBuf::from("sample.md"));
-        assert_eq!(resolve_path("/tmp/test.md"), PathBuf::from("/tmp/test.md"));
-    }
-
-    #[test]
-    fn test_resolve_path_file_uri() {
-        assert_eq!(
-            resolve_path("file:///tmp/test.md"),
-            PathBuf::from("/tmp/test.md")
-        );
-        assert_eq!(
-            resolve_path("file:///tmp/my%20meeting%20notes.md"),
-            PathBuf::from("/tmp/my meeting notes.md")
-        );
-    }
-
-    #[test]
-    fn test_resolve_path_home_expansion() {
-        if let Ok(home) = std::env::var("HOME") {
-            assert_eq!(
-                resolve_path("~/docs/notes.md"),
-                PathBuf::from(home).join("docs/notes.md")
-            );
-        }
-    }
 }

@@ -106,6 +106,13 @@ pub struct CommonMarkScrollOptions {
     /// document each frame. When `false` (the default) the full document is
     /// rendered every frame and egui clips what is off-screen.
     pub use_viewport_cache: bool,
+
+    /// mdv: scroll to this offset this frame.
+    vertical_scroll_offset: Option<f32>,
+    /// mdv: empty space around the document, inside the scroll area.
+    padding: egui::epaint::MarginF32,
+    /// mdv: see [`Self::layout_key`].
+    layout_key: u64,
 }
 
 impl Default for CommonMarkScrollOptions {
@@ -116,6 +123,9 @@ impl Default for CommonMarkScrollOptions {
             content_margin: None,
             horizontal_scrolling: false,
             use_viewport_cache: false,
+            vertical_scroll_offset: None,
+            padding: egui::epaint::MarginF32::ZERO,
+            layout_key: 0,
         }
     }
 }
@@ -129,6 +139,27 @@ impl CommonMarkScrollOptions {
     /// [`show_scrollable`]: CommonMarkViewer::show_scrollable
     pub fn viewport_cache(mut self, enable: bool) -> Self {
         self.use_viewport_cache = enable;
+        self
+    }
+
+    /// mdv: scroll to this offset this frame. `None` keeps the current position.
+    pub fn vertical_scroll_offset(mut self, offset: Option<f32>) -> Self {
+        self.vertical_scroll_offset = offset;
+        self
+    }
+
+    /// mdv: empty space around the document, inside the scroll area. Unlike
+    /// [`Self::content_margin`] it is not limited to 127 points per side.
+    pub fn padding(mut self, padding: egui::epaint::MarginF32) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// mdv: a hash of everything that affects the layout apart from the available
+    /// width (text, fonts, padding, ...). When it changes, cached positions are
+    /// dropped and the document is laid out again.
+    pub fn layout_key(mut self, key: u64) -> Self {
+        self.layout_key = key;
         self
     }
 
@@ -213,6 +244,14 @@ impl<'f> CommonMarkViewer<'f> {
     /// ```
     pub fn default_implicit_uri_scheme<S: Into<String>>(mut self, scheme: S) -> Self {
         self.options.default_implicit_uri_scheme = scheme.into();
+        self
+    }
+
+    /// mdv: font families for bold text (and headings) and for bold inline code.
+    /// The families must be registered with egui.
+    pub fn strong_families(mut self, text: egui::FontFamily, code: egui::FontFamily) -> Self {
+        self.options.strong_family = Some(text);
+        self.options.strong_code_family = Some(code);
         self
     }
 
@@ -464,7 +503,7 @@ impl<'f> CommonMarkViewer<'f> {
         cache: &mut CommonMarkCache,
         scroll_options: &CommonMarkScrollOptions,
         text: &str,
-    ) {
+    ) -> egui::scroll_area::ScrollAreaOutput<()> {
         // Propagate id into options so that event_text, blockquote, and
         // start_tag all look up the correct ViewerCache entry.
         self.options.source_id = Some(id);
@@ -476,7 +515,7 @@ impl<'f> CommonMarkViewer<'f> {
             &self.options,
             scroll_options,
             text,
-        );
+        )
     }
 }
 

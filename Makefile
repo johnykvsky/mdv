@@ -27,7 +27,7 @@ CYAN  := \033[0;36m
 GREEN := \033[0;32m
 RESET := \033[0m
 
-.PHONY: all help build release run dev check test packages clean install install-desktop associate-mime uninstall deps-arch deps-mint macos-app install-macos uninstall-macos deps-macos require-macos require-not-macos
+.PHONY: all help build release run dev check test test-vendor packages clean install install-desktop associate-mime uninstall deps-arch deps-mint macos-app install-macos uninstall-macos deps-macos require-macos require-not-macos
 
 all: dev
 
@@ -40,9 +40,10 @@ help:
 	@echo "  $(GREEN)make dev$(RESET)             Run debug binary without opening a file"
 	@echo "  $(GREEN)make check$(RESET)           Run cargo check for fast compilation verification"
 	@echo "  $(GREEN)make test$(RESET)            Run Rust test suite"
+	@echo "  $(GREEN)make test-vendor$(RESET)     Run tests of the patched crates in vendor/"
 	@echo "  $(GREEN)make packages$(RESET)        List newer versions of dependencies (changes nothing)"
 	@echo "  $(GREEN)make install$(RESET)         Install/update binary only to $(BIN_DIR)/mdv"
-	@echo "  $(GREEN)make install-desktop$(RESET) Install desktop shortcut, icon & file associations"
+	@echo "  $(GREEN)make install-desktop$(RESET) Install desktop shortcut & icon, list mdv under Open With"
 	@echo "  $(GREEN)make associate-mime$(RESET)  Set mdv as default application for .md files"
 	@echo "  $(GREEN)make uninstall$(RESET)       Remove binary, desktop file and icon"
 	@echo "  $(GREEN)make clean$(RESET)           Clean cargo build artifacts"
@@ -78,6 +79,10 @@ check:
 test:
 	$(CARGO) test
 
+# Tests of the patched crates in vendor/
+test-vendor:
+	@CARGO="$(CARGO)" sh scripts/test-vendor.sh
+
 # List newer versions of dependencies (read-only, needs network)
 packages:
 	@CARGO="$(CARGO)" sh scripts/packages.sh .
@@ -99,7 +104,7 @@ require-not-macos:
 		exit 1; \
 	fi
 
-# Setup desktop shortcut (.desktop), application icon, and file associations
+# Setup desktop shortcut (.desktop) and application icon
 install-desktop: require-not-macos
 	@mkdir -p $(APP_DIR)
 	@mkdir -p $(HICOLOR_DIR)/scalable/apps
@@ -118,16 +123,12 @@ install-desktop: require-not-macos
 	@install -m 644 icons/128x128.png $(HICOLOR_DIR)/128x128/apps/mdv.png
 	@install -m 644 icons/256x256.png $(HICOLOR_DIR)/256x256/apps/mdv.png
 	@install -m 644 icons/icon.png $(HICOLOR_DIR)/512x512/apps/mdv.png
-	@printf "[Desktop Entry]\nType=Application\nName=mdv\nGenericName=Markdown Viewer\nComment=Minimalist Markdown Focus Reader\nExec=$(BIN_DIR)/mdv %%F\nIcon=mdv\nTerminal=false\nCategories=Utility;Viewer;Office;\nMimeType=text/markdown;text/x-markdown;\nStartupNotify=true\nStartupWMClass=mdv\n" > $(APP_DIR)/mdv.desktop
+	@printf "[Desktop Entry]\nType=Application\nName=mdv\nGenericName=Markdown Viewer\nComment=Minimalist Markdown Focus Reader\nExec=$(BIN_DIR)/mdv %%f\nIcon=mdv\nTerminal=false\nCategories=Utility;Viewer;Office;\nMimeType=text/markdown;text/x-markdown;\nStartupNotify=true\nStartupWMClass=mdv\n" > $(APP_DIR)/mdv.desktop
 	@update-desktop-database $(APP_DIR) 2>/dev/null || true
 	@gtk-update-icon-cache -f -t $(HICOLOR_DIR) 2>/dev/null || true
-	@xdg-mime default mdv.desktop text/markdown 2>/dev/null || true
-	@xdg-mime default mdv.desktop text/x-markdown 2>/dev/null || true
-	@gio mime text/markdown mdv.desktop 2>/dev/null || true
-	@gio mime text/x-markdown mdv.desktop 2>/dev/null || true
 	@echo "$(GREEN)Created desktop shortcut: $(APP_DIR)/mdv.desktop$(RESET)"
 	@echo "$(GREEN)Installed icons into $(HICOLOR_DIR)/$(RESET)"
-	@echo "$(GREEN)Associated .md files with mdv$(RESET)"
+	@echo "To open .md files with mdv by default: make associate-mime"
 
 # Set mdv as default app for markdown files
 associate-mime: require-not-macos

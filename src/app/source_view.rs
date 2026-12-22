@@ -123,7 +123,7 @@ pub(super) fn show(
 
         let output = if word_wrap {
             egui::TextEdit::multiline(&mut content)
-                .id_salt("source_text_edit")
+                .id(super::source_text_id())
                 .font(font_id.clone())
                 .text_color(ui.visuals().text_color())
                 .desired_width(text_width)
@@ -138,7 +138,7 @@ pub(super) fn show(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::TextEdit::multiline(&mut content)
-                        .id_salt("source_text_edit")
+                        .id(super::source_text_id())
                         .font(font_id.clone())
                         .text_color(ui.visuals().text_color())
                         .desired_width(text_width)

@@ -10,7 +10,7 @@
 
 ## Key Features
 
-* **Pure Rust & egui**: Zero browser engine overhead (no WebKit), single self-contained native process, ~20–35 MB RAM footprint, and instantaneous launch (<20 ms).
+* **Pure Rust & egui**: Zero browser engine overhead (no WebKit), single self-contained native process, about 90 MB of RAM and a window in under 0.2 s ([measured](#performance)).
 * **Single-Viewport Toggle**: Toggle between rendered Markdown preview and raw source (<kbd>Ctrl</kbd> + <kbd>E</kbd> or <kbd>Tab</kbd>) inside the same window — no side-by-side split panes.
 * **Scroll Position Sync**: Seamlessly preserves reading position and relative scroll offset across view toggles.
 * **Responsive Column Width**: Adapts to full window width by default, with an instant toggle to a centered reading column (<kbd>W</kbd>).
@@ -18,9 +18,13 @@
 * **Document Navigation History**: Seamlessly traverse previously viewed documents with <kbd>Alt</kbd> + <kbd>←</kbd>, <kbd>Backspace</kbd>, or mouse thumb back button (button 3 / `Extra1`).
 * **Live Auto-Reload (Inotify / FSEvents)**: Real-time file watching updates the view immediately whenever you save in any text editor (Vim, Helix, Micro, VSCode), with full support for atomic write-and-rename swaps.
 * **Syntax Highlighting**: Hardware-accelerated code block syntax highlighting.
-* **Light and Dark Themes**: Automatically matches system dark/light preferences (`auto`) or manual cycling (<kbd>Ctrl</kbd> + <kbd>T</kbd>).
+* **Light and Dark Themes**: Automatically matches system dark/light preferences (`auto`; on Linux through the XDG desktop portal) or manual cycling (<kbd>Ctrl</kbd> + <kbd>T</kbd>).
 * **Zen Focus Mode**: Completely hides toolbar and window chrome (<kbd>F11</kbd> or <kbd>Z</kbd>; <kbd>⌘</kbd> + <kbd>⌃</kbd> + <kbd>F</kbd> or <kbd>Z</kbd> on macOS), leaving pure text. Hover near the top edge to smoothly reveal controls.
-* **CLI Support**: Open files directly from your terminal (`mdv document.md`, `mdv ~/notes.md`).
+* **Fast on Large Files**: Only the visible part of a document is laid out while scrolling.
+* **Real Bold & Local Images**: Bold text uses true bold fonts, and image paths are resolved relative to the document.
+* **Remembers Your Settings**: Theme, font, font size, column width and word wrap are kept between launches.
+* **Careful with Links**: Linked programs and scripts are blocked, and mdv asks before opening other files that might run code.
+* **CLI Support**: Open files directly from your terminal (`mdv document.md`, `mdv ~/notes.md`). Several files open in a window each.
 
 ---
 
@@ -41,13 +45,13 @@
 | <kbd>Ctrl</kbd> + <kbd>T</kbd> | **Cycle Theme (Auto / Light / Dark)** |
 | <kbd>F11</kbd> or <kbd>Z</kbd> (macOS: <kbd>⌘</kbd> + <kbd>⌃</kbd> + <kbd>F</kbd> or <kbd>Z</kbd>) | **Zen / Fullscreen Mode** |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | Open file via native file dialog |
-| <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> | Zoom UI & font size in / out |
-| <kbd>Ctrl</kbd> + <kbd>0</kbd> | Reset zoom to 100% |
+| <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd> | Font size in / out |
+| <kbd>Ctrl</kbd> + <kbd>0</kbd> | Reset font size |
 | <kbd>↑</kbd> / <kbd>↓</kbd> | Scroll up / down |
 | <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Scroll page up / down |
 | <kbd>Home</kbd> / <kbd>End</kbd> | Jump to top / bottom of document |
 | <kbd>?</kbd> | Show keyboard shortcuts & help dialog |
-| <kbd>Esc</kbd> | Close help / Exit Zen mode / Close application |
+| <kbd>Esc</kbd> | Close help / Leave source text / Exit Zen mode / Close application |
 
 ---
 
@@ -99,6 +103,9 @@ make check
 # Run Rust test suite:
 make test
 
+# Run tests of the patched crates in vendor/:
+make test-vendor
+
 # Remove compiled binaries and cargo build artifacts:
 make clean
 ```
@@ -146,7 +153,7 @@ To launch `mdv` anywhere from your terminal or open Markdown files with a double
 # 1. Compile and install binary to ~/.local/bin/mdv:
 make install
 
-# 2. Create desktop entry (~/.local/share/applications), install icon & register MIME associations:
+# 2. Create desktop entry (~/.local/share/applications), install icon & list mdv under "Open With":
 make install-desktop
 
 # 3. (Optional) Set mdv as default application for .md files:
@@ -176,7 +183,7 @@ Type=Application
 Name=mdv
 GenericName=Markdown Viewer
 Comment=Minimalist Markdown Focus Reader
-Exec=/home/<username>/.local/bin/mdv %F
+Exec=/home/<username>/.local/bin/mdv %f
 Icon=mdv
 Terminal=false
 Categories=Utility;Viewer;Office;
@@ -210,9 +217,13 @@ mdv/
 ├── packaging/macos/        # macOS Info.plist template (version substituted at bundle time)
 ├── README.md               # User guide and setup documentation
 ├── SAMPLE.md               # Demonstration markdown document
+├── fonts/                  # Embedded fonts and their licenses
+├── vendor/                 # Patched egui_commonmark crates (see vendor/README.md)
 ├── icons/                  # Application icon assets for desktop launchers
 └── src/
-    ├── main.rs             # CLI entry point, window setup, and argument parsing
+    ├── main.rs             # Entry point and window setup
+    ├── cli.rs              # Command line parsing
+    ├── system_theme.rs     # Linux desktop light/dark preference (XDG portal)
     ├── macos.rs            # macOS Finder open-document event integration
     ├── app/                # Application (egui UI and state)
     │   ├── mod.rs              # App state and eframe::App frame loop
@@ -224,10 +235,17 @@ mdv/
     │   ├── toolbar.rs          # Top toolbar
     │   ├── overlays.rs         # Status bar, shortcuts dialog, toasts
     │   ├── toggles.rs          # View, width, font and zen toggles
+    │   ├── settings.rs         # Settings kept between launches
     │   ├── theme.rs            # Palettes and embedded fonts
     │   └── tests.rs            # App tests
     └── watcher.rs          # Background filesystem watcher (inotify / FSEvents) with atomic save handling
 ```
+
+---
+
+## Performance
+
+Measured on Linux x86_64 (X11, Cinnamon) with `SAMPLE.md` open: 92 MB of RAM (PSS, 40 MB of it private to mdv) and 158 ms until the window is visible.
 
 ---
 
@@ -242,4 +260,6 @@ mdv/
 
 ## License
 
-This project is licensed under the MIT / Apache 2.0 license.
+mdv is licensed under the [MIT license](LICENSE).
+
+It includes Source Sans 3 and JetBrains Mono NL (SIL Open Font License 1.1) and Phosphor Icons (MIT); their licenses are in [`fonts/`](fonts/). The crates in [`vendor/`](vendor/) are MIT or Apache 2.0.

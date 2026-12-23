@@ -116,6 +116,8 @@ pub struct MdvApp {
     pub source_focused: bool,
     /// A linked file waiting for confirmation, as opening it might run it.
     pub pending_external: Option<PathBuf>,
+    /// The confirmation just appeared: focus its default button.
+    pub focus_open_button: bool,
 
     // Search
     pub search_state: SearchState,
@@ -155,6 +157,7 @@ impl Default for MdvApp {
             focus_frames: 20,
             source_focused: false,
             pending_external: None,
+            focus_open_button: false,
             search_state: SearchState::default(),
             history: Vec::new(),
             current_scroll_ratio: 0.0,

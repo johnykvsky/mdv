@@ -51,6 +51,7 @@
 | <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Scroll page up / down |
 | <kbd>Home</kbd> / <kbd>End</kbd> | Jump to top / bottom of document |
 | <kbd>?</kbd> | Show keyboard shortcuts & help dialog |
+| <kbd>Enter</kbd> | Close help / Confirm opening a linked file |
 | <kbd>Esc</kbd> | Close help / Leave source text / Exit Zen mode / Close application |
 
 ---

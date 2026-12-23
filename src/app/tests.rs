@@ -441,6 +441,7 @@ fn run_frame(
         app.handle_shortcuts(&ctx);
         app.render_document(ui, &ctx);
         app.render_open_confirmation(&ctx);
+        app.render_shortcuts_modal(&ctx);
     });
     output.textures_delta.clear();
     output
@@ -857,5 +858,164 @@ fn test_system_theme_change_uses_own_palettes() {
             assert_eq!(ui.visuals().panel_fill, expected.panel_fill);
         })
         .drop_without_applying_deltas();
+    }
+}
+
+/// Shows the "Open this file?" question, sends one key per frame and returns the answer.
+/// Never opens anything.
+fn answer_open_question(keys: &[(egui::Key, bool)]) -> Option<bool> {
+    let ctx = app_context();
+    let mut app = MdvApp {
+        pending_external: Some("tool".into()),
+        focus_open_button: true,
+        ..app_with("[link](https://example.com)")
+    };
+    let mut frames = vec![vec![], vec![]];
+    for &(k, held) in keys {
+        let press = key(k, egui::Modifiers::NONE);
+        let release = egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        if held {
+            // egui marks a second press without a release as a repeat.
+            frames[0].push(press.clone());
+            frames.push(vec![press]);
+        } else {
+            frames.push(vec![press]);
+            frames.push(vec![release]);
+        }
+        frames.push(vec![]);
+    }
+    let mut answer = None;
+    for (n, events) in frames.into_iter().enumerate() {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            time: Some(n as f64 * 0.1),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            app.handle_shortcuts(&ctx);
+            app.render_document(ui, &ctx);
+            if answer.is_none() {
+                answer = app.ask_to_open(&ctx, std::path::Path::new("tool"));
+            }
+        });
+        output.textures_delta.clear();
+    }
+    answer
+}
+
+#[test]
+fn test_enter_confirms_opening_a_file() {
+    use egui::Key;
+    assert_eq!(answer_open_question(&[]), None);
+    assert_eq!(answer_open_question(&[(Key::Enter, false)]), Some(true));
+    // Tab moves on to Cancel, which Enter then presses.
+    assert_eq!(
+        answer_open_question(&[(Key::Tab, false), (Key::Enter, false)]),
+        Some(false)
+    );
+    // Enter held down since before the question appeared.
+    assert_eq!(answer_open_question(&[(Key::Enter, true)]), None);
+}
+
+#[test]
+fn test_enter_closes_shortcuts_help() {
+    let ctx = app_context();
+    let mut app = app_with("# Doc");
+    app.show_shortcuts_modal = true;
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    assert!(app.show_shortcuts_modal);
+    run_frame(
+        &mut app,
+        &ctx,
+        0.1,
+        vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+    );
+    assert!(!app.show_shortcuts_modal);
+}
+
+fn click(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn test_click_inside_open_question_keeps_default_button() {
+    let ctx = app_context();
+    let mut app = app_with("text");
+    app.pending_external = Some("tool".into());
+    app.focus_open_button = true;
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    run_frame(&mut app, &ctx, 0.1, vec![]);
+    let focused = ctx.memory(|m| m.focused());
+    assert!(focused.is_some());
+
+    let pos = egui::pos2(400.0, 300.0);
+    run_frame(&mut app, &ctx, 0.2, vec![egui::Event::PointerMoved(pos)]);
+    run_frame(&mut app, &ctx, 0.3, vec![click(pos, true)]);
+    run_frame(&mut app, &ctx, 0.4, vec![click(pos, false)]);
+    run_frame(&mut app, &ctx, 0.5, vec![]);
+
+    assert!(app.pending_external.is_some());
+    assert_eq!(ctx.memory(|m| m.focused()), focused);
+}
+
+#[test]
+fn test_shortcuts_help_takes_the_keyboard() {
+    use egui::{Key, Modifiers};
+    let ctx = app_context();
+    let mut app = app_with("abc");
+    app.search_state.is_open = true;
+    app.show_shortcuts_modal = true;
+    run_frame(&mut app, &ctx, 0.0, vec![]);
+    run_frame(&mut app, &ctx, 0.1, vec![]);
+    let close = ctx.memory(|m| m.focused());
+    assert!(close.is_some());
+
+    let keys = [Key::Tab, Key::W, Key::F, Key::Z];
+    for (n, k) in keys.into_iter().enumerate() {
+        run_frame(
+            &mut app,
+            &ctx,
+            1.0 + n as f64,
+            vec![key(k, Modifiers::NONE)],
+        );
+        run_frame(&mut app, &ctx, 1.5 + n as f64, vec![]);
+    }
+    assert!(app.show_shortcuts_modal);
+    assert_eq!(app.view_mode, ViewMode::Preview);
+    assert_eq!(app.width_mode, WidthMode::Full);
+    assert_eq!(app.font_mode, FontMode::Sans);
+    assert!(!app.is_zen_mode);
+    assert_eq!(ctx.memory(|m| m.focused()), close);
+
+    // Esc closes the help first, and leaves the search open.
+    run_frame(&mut app, &ctx, 9.0, vec![key(Key::Escape, Modifiers::NONE)]);
+    assert!(!app.show_shortcuts_modal);
+    assert!(app.search_state.is_open);
+
+    // ? opens and closes it.
+    for shown in [true, false] {
+        run_frame(
+            &mut app,
+            &ctx,
+            if shown { 10.0 } else { 11.0 },
+            vec![key(Key::Questionmark, Modifiers::NONE)],
+        );
+        assert_eq!(app.show_shortcuts_modal, shown);
     }
 }

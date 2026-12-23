@@ -279,7 +279,10 @@ impl MdvApp {
             // Other files -> open in system default app
             match external_file_policy(&ext) {
                 ExternalFile::Safe => self.open_externally(&canonical),
-                ExternalFile::Ask => self.pending_external = Some(canonical),
+                ExternalFile::Ask => {
+                    self.pending_external = Some(canonical);
+                    self.focus_open_button = true;
+                }
                 ExternalFile::Blocked => self.set_toast(format!(
                     "Blocked for security: Opening .{ext} file is not allowed"
                 )),

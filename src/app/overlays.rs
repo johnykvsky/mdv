@@ -1,5 +1,6 @@
 //! Status bar, shortcuts dialog and toast notifications.
 
+use std::path::Path;
 use std::time::Duration;
 
 use egui::{Color32, CornerRadius, FontId, Id, Margin, RichText, Stroke, Ui};
@@ -13,7 +14,6 @@ impl MdvApp {
         }
 
         let mut should_close = false;
-        let mut open = true;
         let cmd = super::cmd_label();
         let alt = super::alt_label();
         let home_end = if cfg!(target_os = "macos") {
@@ -21,15 +21,7 @@ impl MdvApp {
         } else {
             "Home / End"
         };
-        egui::Window::new(format!(
-            "Keyboard Shortcuts & Info — mdv v{}",
-            env!("CARGO_PKG_VERSION")
-        ))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
+        let modal = egui::Modal::new(Id::unique("shortcuts_help")).show(ctx, |ui| {
             ui.set_max_width(480.0);
             ui.heading("Keyboard Shortcuts");
             ui.add_space(8.0);
@@ -120,6 +112,10 @@ impl MdvApp {
                         ui.end_row();
                     }
 
+                    ui.label(RichText::new("Enter").strong().monospace());
+                    ui.label("Close this Help / Confirm Opening a File");
+                    ui.end_row();
+
                     ui.label(RichText::new("Esc").strong().monospace());
                     ui.label("Close Dialog / Leave Source Text / Exit Zen / Close mdv");
                     ui.end_row();
@@ -139,14 +135,17 @@ impl MdvApp {
                     .weak(),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
-                        should_close = true;
+                    let button = default_button(ui, "Close");
+                    // The only control, so it always has the focus.
+                    if !button.has_focus() {
+                        button.request_focus();
                     }
+                    should_close = button.clicked();
                 });
             });
         });
 
-        if !open || should_close {
+        if should_close || modal.should_close() {
             self.show_shortcuts_modal = false;
         }
     }
@@ -156,6 +155,16 @@ impl MdvApp {
         let Some(path) = self.pending_external.clone() else {
             return;
         };
+        if let Some(open) = self.ask_to_open(ctx, &path) {
+            self.pending_external = None;
+            if open {
+                self.open_externally(&path);
+            }
+        }
+    }
+
+    /// Shows the question; returns whether to open the file once answered.
+    pub(super) fn ask_to_open(&mut self, ctx: &egui::Context, path: &Path) -> Option<bool> {
         let mut open = false;
         let mut cancel = false;
         let modal = egui::Modal::new(Id::unique("open_confirmation")).show(ctx, |ui| {
@@ -171,14 +180,24 @@ impl MdvApp {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 cancel = ui.button("Cancel").clicked();
-                open = ui.button("Open").clicked();
+                // The default button: focused, so Enter presses it and Tab can leave it.
+                let button = default_button(ui, "Open");
+                // A click beside the buttons drops the focus. Tab also does for a frame,
+                // on its way from the last button to the first.
+                let focus_lost = ui.memory(|m| m.focused().is_none())
+                    && !ui.input(|i| i.key_pressed(egui::Key::Tab));
+                if std::mem::take(&mut self.focus_open_button) || focus_lost {
+                    button.request_focus();
+                }
+                open = button.clicked();
             });
         });
         if open {
-            self.open_externally(&path);
-        }
-        if open || cancel || modal.should_close() {
-            self.pending_external = None;
+            Some(true)
+        } else if cancel || modal.should_close() {
+            Some(false)
+        } else {
+            None
         }
     }
 
@@ -284,6 +303,15 @@ impl MdvApp {
             ctx.request_repaint();
         }
     }
+}
+
+/// A highlighted button, for the action that Enter takes.
+fn default_button(ui: &mut Ui, text: &str) -> egui::Response {
+    let selection = ui.visuals().selection;
+    ui.add(
+        egui::Button::new(RichText::new(text).color(selection.stroke.color))
+            .fill(selection.bg_fill),
+    )
 }
 
 pub fn format_file_size(bytes: usize) -> String {

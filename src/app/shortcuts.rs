@@ -5,12 +5,50 @@ use egui::{Key, PointerButton};
 use super::MdvApp;
 use super::settings::{DEFAULT_FONT_SIZE, FONT_SIZES};
 
+fn help_pressed(i: &egui::InputState) -> bool {
+    i.key_pressed(Key::Questionmark) || (i.modifiers.shift && i.key_pressed(Key::Slash))
+}
+
+/// macOS: Cmd+W.
+fn close_window_pressed(i: &egui::InputState) -> bool {
+    cfg!(target_os = "macos") && i.modifiers.command_only() && i.key_pressed(Key::W)
+}
+
 impl MdvApp {
     pub fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // Nothing else reacts while a question is waiting for an answer.
         if self.pending_external.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.pending_external = None;
+            }
+            // A key still held down from before must not answer the question.
+            ctx.input_mut(|i| {
+                i.events.retain(|event| {
+                    !matches!(
+                        event,
+                        egui::Event::Key {
+                            key: Key::Enter | Key::Space,
+                            repeat: true,
+                            ..
+                        }
+                    )
+                });
+            });
+            return;
+        }
+
+        // The help takes the whole keyboard too, so keys don't change what is behind it.
+        if self.show_shortcuts_modal {
+            let (close_help, close_window) = ctx.input(|i| {
+                (
+                    i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter) || help_pressed(i),
+                    close_window_pressed(i),
+                )
+            });
+            if close_window {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if close_help {
+                self.show_shortcuts_modal = false;
             }
             return;
         }
@@ -34,7 +72,7 @@ impl MdvApp {
         let mut do_open_dialog = false;
         let mut do_cycle_theme = false;
         let mut do_toggle_zen = false;
-        let mut do_toggle_help = false;
+        let mut do_show_help = false;
         let mut font_delta = 0.0;
         let mut font_reset = false;
         let mut do_toggle_search = false;
@@ -60,7 +98,7 @@ impl MdvApp {
             }
 
             // macOS: Cmd+W closes the window
-            if cfg!(target_os = "macos") && i.modifiers.command_only() && i.key_pressed(Key::W) {
+            if close_window_pressed(i) {
                 do_close_window = true;
             }
 
@@ -74,7 +112,7 @@ impl MdvApp {
             }
 
             // Keyboard document scrolling: ArrowUp / ArrowDown, PageUp / PageDown, Home / End
-            if !self.show_shortcuts_modal && !wants_keyboard && !selecting {
+            if !wants_keyboard && !selecting {
                 let up_presses = if !i.modifiers.command && !i.modifiers.alt {
                     i.num_presses(Key::ArrowUp)
                 } else {
@@ -167,11 +205,8 @@ impl MdvApp {
             }
 
             // ?: Shortcuts help (only when not typing)
-            if !wants_keyboard
-                && (i.key_pressed(Key::Questionmark)
-                    || (i.modifiers.shift && i.key_pressed(Key::Slash)))
-            {
-                do_toggle_help = true;
+            if !wants_keyboard && help_pressed(i) {
+                do_show_help = true;
             }
 
             // Font Size: Cmd/Ctrl + Plus / Minus / 0
@@ -208,8 +243,6 @@ impl MdvApp {
         if do_escape {
             if self.search_state.is_open {
                 self.search_state.reset(&mut self.commonmark_cache);
-            } else if self.show_shortcuts_modal {
-                self.show_shortcuts_modal = false;
             } else if source_focused {
                 // egui takes the focus away; only the next Esc leaves or closes.
             } else if self.is_zen_mode {
@@ -284,8 +317,8 @@ impl MdvApp {
         if do_toggle_zen {
             self.toggle_zen_mode();
         }
-        if do_toggle_help {
-            self.show_shortcuts_modal = !self.show_shortcuts_modal;
+        if do_show_help {
+            self.show_shortcuts_modal = true;
         }
         if font_delta != 0.0 {
             self.font_size =

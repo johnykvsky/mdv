@@ -2,6 +2,13 @@
 
 **mdv** is a lightweight, distraction-free **Markdown Focus Reader** and viewer for Linux and macOS. Built in **100% pure Rust** using **egui** and **egui_commonmark** — zero WebKit, zero JavaScript, and zero browser engine overhead.
 
+[![CI](https://github.com/johnykvsky/mdv/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/johnykvsky/mdv/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjohnykvsky%2Fmdv%2Fmain%2FCargo.toml&query=%24.package.version&prefix=v&label=version&color=brightgreen)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)
+![Language](https://img.shields.io/badge/language-Rust-orange)
+![GUI](https://img.shields.io/badge/GUI-egui%20%2F%20eframe-blue)
+
 ---
 
 ![Screenshot](mdv.jpg)

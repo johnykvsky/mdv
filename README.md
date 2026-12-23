@@ -31,6 +31,7 @@
 * **Real Bold & Local Images**: Bold text uses true bold fonts, and image paths are resolved relative to the document.
 * **Remembers Your Settings**: Theme, font, font size, column width and word wrap are kept between launches.
 * **Careful with Links**: Linked programs and scripts are blocked, and mdv asks before opening other files that might run code.
+* **Drag and Drop**: Drop a Markdown file on the window to open it (Linux on X11, and macOS; not available on native Wayland).
 * **CLI Support**: Open files directly from your terminal (`mdv document.md`, `mdv ~/notes.md`). Several files open in a window each.
 
 ---

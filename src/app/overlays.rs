@@ -6,6 +6,7 @@ use std::time::Duration;
 use egui::{Color32, CornerRadius, FontId, Id, Margin, RichText, Stroke, Ui};
 
 use super::MdvApp;
+use super::document::is_markdown;
 
 impl MdvApp {
     pub(super) fn render_shortcuts_modal(&mut self, ctx: &egui::Context) {
@@ -199,6 +200,32 @@ impl MdvApp {
         } else {
             None
         }
+    }
+
+    /// Covers the window with a hint while a Markdown file is dragged over it.
+    pub(super) fn render_drop_hint(&self, ctx: &egui::Context) {
+        let can_open = ctx.input(|i| {
+            i.raw
+                .hovered_files
+                .iter()
+                .any(|file| file.path.as_deref().is_some_and(is_markdown))
+        });
+        if !can_open {
+            return;
+        }
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            Id::unique("drop_hint"),
+        ));
+        let rect = ctx.viewport_rect();
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Drop to open",
+            FontId::proportional(24.0),
+            Color32::WHITE,
+        );
     }
 
     pub(super) fn render_status_bar(&self, ui: &mut Ui) {

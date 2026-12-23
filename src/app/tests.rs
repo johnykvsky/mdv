@@ -1019,3 +1019,70 @@ fn test_shortcuts_help_takes_the_keyboard() {
         assert_eq!(app.show_shortcuts_modal, shown);
     }
 }
+
+#[derive(Debug)]
+struct TestDrop(PathBuf);
+
+impl egui::DroppedFile for TestDrop {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// Runs one frame in which `paths` are dropped on the window.
+fn drop_files(app: &mut MdvApp, ctx: &egui::Context, paths: &[PathBuf]) {
+    let mut input = egui::RawInput::default();
+    for path in paths {
+        input
+            .dropped_files
+            .push(std::sync::Arc::new(TestDrop(path.clone())));
+    }
+    ctx.run_ui(input, |ui| app.handle_dropped_files(ui.ctx()))
+        .drop_without_applying_deltas();
+}
+
+#[test]
+fn test_dropped_markdown_file_is_opened() {
+    let dir = test_dir("drop");
+    std::fs::write(dir.join("a.md"), "# A\n").unwrap();
+    std::fs::write(dir.join("b.MD"), "# B\n").unwrap();
+    std::fs::write(dir.join("image.png"), "").unwrap();
+    let ctx = app_context();
+    let mut app = MdvApp::default();
+    app.load_file(&dir.join("a.md"), &ctx).unwrap();
+
+    // Nothing that can be shown: the document stays.
+    drop_files(&mut app, &ctx, &[dir.join("image.png")]);
+    assert_eq!(app.current_file.as_ref().unwrap().filename, "a.md");
+    assert!(app.history.is_empty());
+    assert!(app.toast.is_some());
+
+    // Other files are skipped, and the previous document is kept in history.
+    drop_files(&mut app, &ctx, &[dir.join("image.png"), dir.join("b.MD")]);
+    assert_eq!(app.current_file.as_ref().unwrap().filename, "b.MD");
+    assert_eq!(app.history.len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_drop_hint_shows_only_for_markdown() {
+    let ctx = app_context();
+    let app = MdvApp::default();
+    for (path, shown) in [("a.md", true), ("image.png", false)] {
+        let input = egui::RawInput {
+            hovered_files: vec![egui::HoveredFile {
+                path: Some(path.into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.render_drop_hint(ui.ctx()));
+        output.textures_delta.clear();
+        let texts = visible_texts(&output);
+        assert_eq!(texts.iter().any(|t| t.2 == "Drop to open"), shown);
+    }
+}

@@ -252,6 +252,9 @@ impl eframe::App for MdvApp {
             }
         }
 
+        // 1c. Open files dropped on the window
+        self.handle_dropped_files(&ctx);
+
         // 2. Global hotkeys
         self.handle_shortcuts(&ctx);
 
@@ -327,6 +330,7 @@ impl eframe::App for MdvApp {
         // 6. Overlays: Dialogs & Toast notification
         self.render_open_confirmation(&ctx);
         self.render_shortcuts_modal(&ctx);
+        self.render_drop_hint(&ctx);
         self.render_toast(&ctx);
     }
 }

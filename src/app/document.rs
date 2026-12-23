@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use super::{FileData, HistoryEntry, MdvApp, preview_id};
 use crate::watcher::{FileUpdate, FileWatcher};
 
+/// Extensions of files that mdv shows itself.
+const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "txt"];
+
 impl MdvApp {
     /// Loads a document from disk. On error the current document is left untouched.
     pub fn load_file(&mut self, path: &Path, ctx: &egui::Context) -> Result<(), String> {
@@ -163,10 +166,7 @@ impl MdvApp {
 
     pub fn open_file_dialog(&mut self, ctx: &egui::Context) {
         let picked = rfd::FileDialog::new()
-            .add_filter(
-                "Markdown / Text",
-                &["md", "markdown", "mdown", "mkdn", "txt"],
-            )
+            .add_filter("Markdown / Text", MD_EXTENSIONS)
             .pick_file();
 
         if let Some(path) = picked
@@ -174,6 +174,23 @@ impl MdvApp {
             && let Some(ref file) = self.current_file
         {
             self.set_toast(format!("Loaded {}", file.filename));
+        }
+    }
+
+    /// Opens the first Markdown file among those dropped on the window.
+    pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        if dropped.is_empty() {
+            return;
+        }
+        let Some(file) = dropped.iter().find(|file| is_markdown(file.path())) else {
+            self.set_toast("Only Markdown and text files can be opened");
+            return;
+        };
+        if self.navigate_to(file.path(), ctx)
+            && let Some(ref file) = self.current_file
+        {
+            self.set_toast(format!("Opened {}", file.filename));
         }
     }
 
@@ -261,7 +278,6 @@ impl MdvApp {
             .unwrap_or_default();
 
         // Markdown files -> open in mdv
-        const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "txt"];
         if MD_EXTENSIONS.contains(&ext.as_str()) {
             if self.navigate_to(&canonical, ctx) {
                 if let Some(anchor) = anchor_opt {
@@ -297,6 +313,13 @@ impl MdvApp {
             self.set_toast("Opened in system application");
         }
     }
+}
+
+/// Whether mdv shows this file itself, judging by its extension.
+pub(super) fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MD_EXTENSIONS.contains(&e.to_lowercase().as_str()))
 }
 
 #[derive(Debug, PartialEq)]

@@ -1,6 +1,6 @@
 [package]
 name = "mdv"
-version = "0.2.15"
+version = "0.2.16"
 description = "Native cross-platform distraction-free Markdown Focus Viewer"
 authors = ["johnykvsky"]
 edition = "2024"

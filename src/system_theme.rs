@@ -4,12 +4,14 @@
 //! desktop portal, which also tells us when it changes. Other platforms report
 //! their theme through egui.
 
+use std::future::poll_fn;
+use std::pin::pin;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use egui::Theme;
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedValue, Value};
+use futures_core::Stream;
+use zbus::{Connection, OwnedVariant, Proxy, Variant};
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const COLOR_SCHEME: &str = "color-scheme";
@@ -41,44 +43,48 @@ pub fn set_egui_context(ctx: &egui::Context) {
 /// session bus or portal the theme just stays unknown.
 pub fn start() {
     std::thread::spawn(|| {
-        let _ = follow();
+        let _ = zbus::block_on(follow());
     });
 }
 
-fn follow() -> zbus::Result<()> {
-    let connection = Connection::session()?;
+async fn follow() -> zbus::Result<()> {
+    let connection = Connection::session().await?;
     let proxy = Proxy::new(
         &connection,
         "org.freedesktop.portal.Desktop",
         "/org/freedesktop/portal/desktop",
         "org.freedesktop.portal.Settings",
-    )?;
+    )
+    .await?;
     // Subscribe first, so that a change right after reading is not missed.
-    let changes = proxy.receive_signal("SettingChanged")?;
-    update(&proxy);
-    for change in changes {
-        if let Ok((namespace, key, _)) = change.body().deserialize::<(String, String, OwnedValue)>()
+    let mut changes = pin!(proxy.receive_signal("SettingChanged").await?);
+    update(&proxy).await;
+    while let Some(change) = poll_fn(|cx| changes.as_mut().poll_next(cx)).await {
+        if let Ok((namespace, key, _)) = change
+            .body()
+            .deserialize::<(String, String, OwnedVariant)>()
             && ((namespace == APPEARANCE && key == COLOR_SCHEME)
                 || (namespace == INTERFACE && key == GTK_THEME))
         {
-            update(&proxy);
+            update(&proxy).await;
         }
     }
     Ok(())
 }
 
-fn update(proxy: &Proxy<'_>) {
-    let read = |namespace: &str, key: &str| -> Option<OwnedValue> {
-        proxy.call("Read", &(namespace, key)).ok()
-    };
-    let scheme = read(APPEARANCE, COLOR_SCHEME).and_then(|v| match inner(&v) {
-        Value::U32(scheme) => Some(*scheme),
-        _ => None,
-    });
-    let gtk_theme = read(INTERFACE, GTK_THEME).and_then(|v| match inner(&v) {
-        Value::Str(name) => Some(name.to_string()),
-        _ => None,
-    });
+async fn update(proxy: &Proxy<'_>) {
+    let scheme = read(proxy, APPEARANCE, COLOR_SCHEME)
+        .await
+        .and_then(|v| match inner(&v) {
+            Variant::U32(scheme) => Some(*scheme),
+            _ => None,
+        });
+    let gtk_theme = read(proxy, INTERFACE, GTK_THEME)
+        .await
+        .and_then(|v| match inner(&v) {
+            Variant::Str(name) => Some(name.to_string()),
+            _ => None,
+        });
     let theme = match resolve(scheme, gtk_theme.as_deref()) {
         Some(Theme::Light) => LIGHT,
         Some(Theme::Dark) => DARK,
@@ -91,10 +97,14 @@ fn update(proxy: &Proxy<'_>) {
     }
 }
 
+async fn read(proxy: &Proxy<'_>, namespace: &str, key: &str) -> Option<OwnedVariant> {
+    proxy.call("Read", &(namespace, key)).await.ok()
+}
+
 /// `Read` wraps its result in one variant more than needed.
-fn inner<'a>(value: &'a Value<'a>) -> &'a Value<'a> {
+fn inner<'a>(value: &'a Variant<'a>) -> &'a Variant<'a> {
     match value {
-        Value::Value(value) => inner(value),
+        Variant::Variant(value) => inner(value),
         value => value,
     }
 }
@@ -130,7 +140,7 @@ mod tests {
 
     #[test]
     fn test_unwraps_nested_variants() {
-        let nested = Value::Value(Box::new(Value::U32(2)));
-        assert_eq!(inner(&nested), &Value::U32(2));
+        let nested = Variant::Variant(Box::new(Variant::U32(2)));
+        assert_eq!(inner(&nested), &Variant::U32(2));
     }
 }

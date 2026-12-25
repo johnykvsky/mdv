@@ -93,17 +93,20 @@ make help
 # Build optimized release binary:
 make build
 
-# Run debug build without opening a file:
-make dev
-
-# Run with a specific file:
+# Build and run (FILE is optional):
 make run FILE=SAMPLE.md
 
-# Quick type checking (cargo check):
+# Build and run a debug version:
+make dev
+
+# Everything CI runs (lint, test, test-vendor): do this before a push:
 make check
 
-# Check formatting and common mistakes, as CI does:
+# Check formatting and common mistakes:
 make lint
+
+# Format the code:
+make fmt
 
 # Run Rust test suite (needs dbus-daemon):
 make test
@@ -124,17 +127,20 @@ To launch `mdv` anywhere from your terminal or open Markdown files with a double
 ### Method 1: Automatic (Recommended)
 
 ```bash
-# 1. Compile and install binary to ~/.local/bin/mdv:
+# 1. Build and install to ~/.local: binary, menu entry and icons. Lists mdv under "Open With":
 make install
 
-# 2. Create desktop entry (~/.local/share/applications), install icon & list mdv under "Open With":
-make install-desktop
-
-# 3. (Optional) Set mdv as default application for .md files:
+# 2. (Optional) Set mdv as default application for .md files:
 make associate-mime
 
-# 4. Uninstall binary, desktop shortcut, and icon:
+# Uninstall binary, menu entry and icons:
 make uninstall
+```
+
+To install for all users:
+
+```bash
+make build && sudo make install PREFIX=/usr/local
 ```
 
 ---

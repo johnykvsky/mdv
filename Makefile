@@ -1,136 +1,105 @@
-# ==============================================================================
-# mdv - Native Markdown Focus Viewer (Pure Rust & egui, Linux)
-# Makefile
-# ==============================================================================
-
+# rustup installs into ~/.cargo/bin; find it even if it is not in PATH.
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 
-CARGO ?= cargo
+# Installs for the current user by default. For everyone:
+#   make build && sudo make install PREFIX=/usr/local
+CARGO  ?= cargo
 PREFIX ?= $(HOME)/.local
-BIN_DIR ?= $(PREFIX)/bin
-APP_DIR ?= $(PREFIX)/share/applications
-ICON_DIR ?= $(PREFIX)/share/icons/hicolor/128x128/apps
-HICOLOR_DIR ?= $(PREFIX)/share/icons/hicolor
-TARGET_DIR = target
+BIN    := target/release/mdv
+FILE   ?=
+ARGS   ?=
+BINDIR  := $(DESTDIR)$(PREFIX)/bin
+APPDIR  := $(DESTDIR)$(PREFIX)/share/applications
+HICOLOR := $(DESTDIR)$(PREFIX)/share/icons/hicolor
+MIME_TYPES := text/markdown text/x-markdown
 
-# Colors for terminal output
-CYAN  := \033[0;36m
-GREEN := \033[0;32m
-RESET := \033[0m
+# Under sudo, HOME is root's: the default PREFIX would install into /root/.local.
+define not_root_home
+	@if [ "$$(id -u)" = 0 ] && [ "$(origin PREFIX)" = file ]; then \
+		echo "as root, give PREFIX: sudo make $@ PREFIX=/usr/local (or run make $@ without sudo)"; exit 1; fi
+endef
 
-.PHONY: all help build release run dev check lint test test-vendor clean install install-desktop associate-mime uninstall deps-arch deps-mint
+# Builds first, but never as root: that would leave root-owned files in target/.
+define build_unless_root
+	@if [ "$$(id -u)" != 0 ]; then $(MAKE) --no-print-directory build; \
+	elif [ ! -x $(BIN) ]; then echo "$(BIN) not found: run 'make build' first, without sudo"; exit 1; fi
+endef
 
-all: dev
+# Tells the desktop about the change. Skipped for staged installs. An icon cache
+# is only updated if there is one: a new one would hide icons added later.
+define refresh
+	@if [ -z "$(DESTDIR)" ]; then \
+		update-desktop-database -q "$(APPDIR)" 2>/dev/null; \
+		if [ -f "$(HICOLOR)/icon-theme.cache" ]; then gtk-update-icon-cache -qtf "$(HICOLOR)"; fi; \
+		touch "$(HICOLOR)" 2>/dev/null; \
+	fi; true
+endef
 
-help:
-	@echo "$(CYAN)mdv - Native Markdown Focus Viewer (Pure Rust & egui)$(RESET)"
-	@echo ""
-	@echo "Available targets:"
-	@echo "  $(GREEN)make build$(RESET)           Build optimized release binary ($(TARGET_DIR)/release/mdv)"
-	@echo "  $(GREEN)make run FILE=doc.md$(RESET)     Build & run with a specific file"
-	@echo "  $(GREEN)make dev$(RESET)             Run debug binary without opening a file"
-	@echo "  $(GREEN)make check$(RESET)           Run cargo check for fast compilation verification"
-	@echo "  $(GREEN)make lint$(RESET)            Check formatting and common mistakes, as CI does"
-	@echo "  $(GREEN)make test$(RESET)            Run Rust test suite"
-	@echo "  $(GREEN)make test-vendor$(RESET)     Run tests of the patched crates in vendor/"
-	@echo "  $(GREEN)make install$(RESET)         Install/update binary only to $(BIN_DIR)/mdv"
-	@echo "  $(GREEN)make install-desktop$(RESET) Install desktop shortcut & icon, list mdv under Open With"
-	@echo "  $(GREEN)make associate-mime$(RESET)  Set mdv as default application for .md files"
-	@echo "  $(GREEN)make uninstall$(RESET)       Remove binary, desktop file and icon"
-	@echo "  $(GREEN)make clean$(RESET)           Clean cargo build artifacts"
-	@echo "  $(GREEN)make deps-arch$(RESET)       Show/install Arch Linux system dependencies"
-	@echo "  $(GREEN)make deps-mint$(RESET)       Show/install Linux Mint/Ubuntu system dependencies"
+.DEFAULT_GOAL := help
+.PHONY: help build release run dev test lint fmt check install associate-mime uninstall clean test-vendor deps-arch deps-mint
 
-# Build optimized release binary
-build: release
+help: ## Show this list
+	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-release:
-	@echo "$(CYAN)Building release binary...$(RESET)"
-	$(CARGO) build --release
-	@echo "$(GREEN)Release build complete: $(TARGET_DIR)/release/mdv$(RESET)"
+build: ## Build the optimised app (target/release/mdv)
+	$(CARGO) build --release --locked
 
-# Build and run with optional file argument: make run FILE=SAMPLE.md
-run:
-	$(CARGO) run -- $(FILE)
+release: build
 
-# Dev mode without arguments (starts with no document open)
-dev:
-	$(CARGO) run
+run: ## Build and start (make run FILE=SAMPLE.md)
+	$(CARGO) run --release -- $(if $(FILE),"$(FILE)") $(ARGS)
 
-# Fast type check
-check:
-	$(CARGO) check
+dev: ## Build and start a debug version
+	$(CARGO) run -- $(if $(FILE),"$(FILE)") $(ARGS)
 
-# Formatting and clippy, the same as in CI
-lint:
-	$(CARGO) fmt --check
-	$(CARGO) clippy --all-targets --locked -- -D warnings
-
-# Test suite (needs dbus-daemon)
-test:
+test: ## Run all tests
 	$(CARGO) test --locked
 
-# Tests of the patched crates in vendor/
-test-vendor:
+test-vendor: ## Run the tests of the patched crates in vendor/
 	@CARGO="$(CARGO)" sh scripts/test-vendor.sh
 
-# Clean cargo cache
-clean:
+lint: ## Check formatting and common mistakes
+	$(CARGO) fmt --all --check
+	$(CARGO) clippy --all-targets --locked -- -D warnings
+
+fmt: ## Format the code
+	$(CARGO) fmt --all
+
+check: lint test test-vendor ## What CI runs: do this before a push
+
+install: ## Build and install the app, menu entry and icons
+	$(not_root_home)
+	$(build_unless_root)
+	install -Dm755 $(BIN) "$(BINDIR)/mdv"
+	install -Dm644 icons/mdv.desktop "$(APPDIR)/mdv.desktop"
+	sed -i 's|@BIN@|$(PREFIX)/bin/mdv|' "$(APPDIR)/mdv.desktop"
+	for s in 16 32 48 64 128 256; do \
+		install -Dm644 "icons/$${s}x$${s}.png" "$(HICOLOR)/$${s}x$${s}/apps/mdv.png" || exit 1; \
+	done
+	install -Dm644 icons/icon.png "$(HICOLOR)/512x512/apps/mdv.png"
+	install -Dm644 icons/icon.svg "$(HICOLOR)/scalable/apps/mdv.svg"
+	$(refresh)
+	@echo "To open Markdown files with mdv by default: make associate-mime"
+
+associate-mime: ## Make mdv the default app for Markdown files
+	@for mime in $(MIME_TYPES); do \
+		xdg-mime default mdv.desktop $$mime 2>/dev/null || true; \
+		gio mime $$mime mdv.desktop >/dev/null 2>&1 || true; \
+	done
+
+uninstall: ## Remove what install added
+	$(not_root_home)
+	rm -f "$(BINDIR)/mdv" "$(APPDIR)/mdv.desktop" \
+		"$(HICOLOR)"/*/apps/mdv.png "$(HICOLOR)/scalable/apps/mdv.svg"
+	$(refresh)
+
+clean: ## Delete build files (target/)
 	$(CARGO) clean
 
-# Install/update only the binary into user environment (~/.local/bin)
-install: release
-	@mkdir -p $(BIN_DIR)
-	@install -m 755 $(TARGET_DIR)/release/mdv $(BIN_DIR)/mdv
-	@echo "$(GREEN)Installed mdv binary to $(BIN_DIR)/mdv$(RESET)"
-
-# Setup desktop shortcut (.desktop) and application icon
-install-desktop:
-	@mkdir -p $(APP_DIR)
-	@mkdir -p $(HICOLOR_DIR)/scalable/apps
-	@mkdir -p $(HICOLOR_DIR)/16x16/apps
-	@mkdir -p $(HICOLOR_DIR)/32x32/apps
-	@mkdir -p $(HICOLOR_DIR)/48x48/apps
-	@mkdir -p $(HICOLOR_DIR)/64x64/apps
-	@mkdir -p $(HICOLOR_DIR)/128x128/apps
-	@mkdir -p $(HICOLOR_DIR)/256x256/apps
-	@mkdir -p $(HICOLOR_DIR)/512x512/apps
-	@install -m 644 icons/icon.svg $(HICOLOR_DIR)/scalable/apps/mdv.svg
-	@install -m 644 icons/16x16.png $(HICOLOR_DIR)/16x16/apps/mdv.png
-	@install -m 644 icons/32x32.png $(HICOLOR_DIR)/32x32/apps/mdv.png
-	@install -m 644 icons/48x48.png $(HICOLOR_DIR)/48x48/apps/mdv.png
-	@install -m 644 icons/64x64.png $(HICOLOR_DIR)/64x64/apps/mdv.png
-	@install -m 644 icons/128x128.png $(HICOLOR_DIR)/128x128/apps/mdv.png
-	@install -m 644 icons/256x256.png $(HICOLOR_DIR)/256x256/apps/mdv.png
-	@install -m 644 icons/icon.png $(HICOLOR_DIR)/512x512/apps/mdv.png
-	@printf "[Desktop Entry]\nType=Application\nName=mdv\nGenericName=Markdown Viewer\nComment=Minimalist Markdown Focus Reader\nExec=$(BIN_DIR)/mdv %%f\nIcon=mdv\nTerminal=false\nCategories=Utility;Viewer;Office;\nMimeType=text/markdown;text/x-markdown;\nStartupNotify=true\nStartupWMClass=mdv\n" > $(APP_DIR)/mdv.desktop
-	@update-desktop-database $(APP_DIR) 2>/dev/null || true
-	@gtk-update-icon-cache -f -t $(HICOLOR_DIR) 2>/dev/null || true
-	@echo "$(GREEN)Created desktop shortcut: $(APP_DIR)/mdv.desktop$(RESET)"
-	@echo "$(GREEN)Installed icons into $(HICOLOR_DIR)/$(RESET)"
-	@echo "To open .md files with mdv by default: make associate-mime"
-
-# Set mdv as default app for markdown files
-associate-mime:
-	@xdg-mime default mdv.desktop text/markdown
-	@xdg-mime default mdv.desktop text/x-markdown
-	@gio mime text/markdown mdv.desktop 2>/dev/null || true
-	@gio mime text/x-markdown mdv.desktop 2>/dev/null || true
-	@echo "$(GREEN)mdv is now set as the default viewer for Markdown files (.md)$(RESET)"
-
-uninstall:
-	@rm -f $(BIN_DIR)/mdv
-	@rm -f $(APP_DIR)/mdv.desktop
-	@rm -f $(HICOLOR_DIR)/scalable/apps/mdv.svg
-	@rm -f $(HICOLOR_DIR)/*/apps/mdv.png
-	@update-desktop-database $(APP_DIR) 2>/dev/null || true
-	@gtk-update-icon-cache -f -t $(HICOLOR_DIR) 2>/dev/null || true
-	@echo "Removed mdv binary, desktop entry, and icons."
-
 # Dependency helpers for distros (no WebKit required!)
-deps-arch:
+deps-arch: ## Install what the build needs on Arch Linux
 	@echo "Arch Linux dependencies:"
 	sudo pacman -S --needed base-devel libxkbcommon
-deps-mint:
+deps-mint: ## Install what the build needs on Linux Mint, Ubuntu or Debian
 	@echo "Linux Mint / Ubuntu LTS dependencies:"
 	sudo apt update && sudo apt install -y build-essential libxkbcommon-dev pkg-config

@@ -1149,7 +1149,9 @@ impl CommonMarkCache {
         // is set below (otherwise `{#section-500}` would remain in the
         // heading's Text event and get matched too).
         let options =
-            crate::pulldown::parser_options() | pulldown_cmark::Options::ENABLE_HEADING_ATTRIBUTES;
+            crate::pulldown::parser_options()
+                | crate::pulldown::metadata_option(content)
+                | pulldown_cmark::Options::ENABLE_HEADING_ATTRIBUTES;
 
         let parser = pulldown_cmark::Parser::new_ext(content, options).into_offset_iter();
 

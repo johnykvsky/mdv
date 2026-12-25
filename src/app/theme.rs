@@ -25,10 +25,18 @@ impl MdvApp {
 
     pub fn apply_theme(&self, ctx: &egui::Context) {
         ctx.set_theme(match self.theme_mode {
-            ThemeMode::Auto => auto_theme(),
+            ThemeMode::Auto => self.auto_theme(),
             ThemeMode::Light => ThemePreference::Light,
             ThemeMode::Dark => ThemePreference::Dark,
         });
+    }
+
+    /// egui follows the system theme by itself, except on Linux where it is not told.
+    fn auto_theme(&self) -> ThemePreference {
+        if let Some(theme) = self.system.as_ref().and_then(|system| system.theme()) {
+            return theme.into();
+        }
+        ThemePreference::System
     }
 
     pub(super) fn dark_visuals() -> egui::Visuals {
@@ -51,15 +59,6 @@ impl MdvApp {
 pub(super) fn install_palettes(ctx: &egui::Context) {
     ctx.set_visuals_of(Theme::Light, MdvApp::light_visuals());
     ctx.set_visuals_of(Theme::Dark, MdvApp::dark_visuals());
-}
-
-/// egui follows the system theme by itself, except on Linux where it is not told.
-fn auto_theme() -> ThemePreference {
-    #[cfg(target_os = "linux")]
-    if let Some(theme) = crate::system_theme::current() {
-        return theme.into();
-    }
-    ThemePreference::System
 }
 
 /// Bold variant of the proportional font.

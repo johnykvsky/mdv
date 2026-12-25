@@ -17,6 +17,8 @@ in use. Newer changes are marked with `mdv:` in the code.
 * Tables have ids based on their place in the source, and positions are cached only once
   the size of all tables is known. Otherwise a partial render puts content in the wrong place.
 * `strong_families` sets real bold fonts.
+* Metadata (YAML front matter) at the start of a document is shown like a code block.
+* A code block at the very start of a document has the whole width in scrollable views.
 
 `egui_commonmark_backend`
 

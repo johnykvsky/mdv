@@ -6,7 +6,7 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use super::overlays::format_file_size;
 use super::search::find_case_insensitive_matches;
 use super::*;
-use crate::watcher::FileUpdate;
+use crate::watcher::{Change, FileUpdate};
 
 #[test]
 fn test_view_mode_toggle() {
@@ -321,7 +321,7 @@ fn test_reload_during_source_search_refreshes_matches() {
     let content = "żżżżżżżżżżżż target and target".to_string();
     app.apply_file_update(FileUpdate {
         path,
-        content: content.clone(),
+        change: Change::Content(content.clone()),
     });
 
     for range in &app.search_state.matches_source {
@@ -353,7 +353,7 @@ fn test_reload_during_preview_search_updates_count() {
 
     app.apply_file_update(FileUpdate {
         path,
-        content: "żż target target target".to_string(),
+        change: Change::Content("żż target target target".to_string()),
     });
 
     assert_eq!(app.search_state.total_matches, 3);
@@ -372,7 +372,7 @@ fn test_update_for_same_filename_elsewhere_is_ignored() {
 
     app.apply_file_update(FileUpdate {
         path: PathBuf::from("/a/README.md"),
-        content: "A".to_string(),
+        change: Change::Content("A".to_string()),
     });
 
     assert_eq!(app.current_file.unwrap().content, "B");
@@ -758,7 +758,7 @@ fn test_unchanged_reload_is_silent() {
 
     let update = |content: &str| FileUpdate {
         path: path.clone(),
-        content: content.to_string(),
+        change: Change::Content(content.to_string()),
     };
     app.apply_file_update(update("same"));
     assert!(app.toast.is_none());
@@ -1084,5 +1084,288 @@ fn test_drop_hint_shows_only_for_markdown() {
         output.textures_delta.clear();
         let texts = visible_texts(&output);
         assert_eq!(texts.iter().any(|t| t.2 == "Drop to open"), shown);
+    }
+}
+
+/// Runs one frame with everything the window shows, except the dialogs.
+fn run_window(
+    app: &mut MdvApp,
+    ctx: &egui::Context,
+    time: f64,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 700.0),
+        )),
+        time: Some(time),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        let ctx = ui.ctx().clone();
+        app.handle_threads(&ctx);
+        app.handle_shortcuts(&ctx);
+        egui::Panel::top("toolbar").show(ui, |ui| app.render_toolbar(ui, &ctx));
+        if app.search_state.is_open {
+            egui::Panel::top("search").show(ui, |ui| app.render_search_bar(ui, &ctx));
+        }
+        app.render_document(ui, &ctx);
+        app.render_toast(&ctx);
+    });
+    output.textures_delta.clear();
+    output
+}
+
+fn shows(output: &egui::FullOutput, text: &str) -> bool {
+    visible_texts(output).iter().any(|t| t.2.contains(text))
+}
+
+#[test]
+fn test_enter_steps_through_matches_and_keeps_the_focus() {
+    use egui::{Event, Key, Modifiers};
+    for view in [ViewMode::Preview, ViewMode::Source] {
+        let ctx = app_context();
+        let mut app = app_with("foo one\n\nfoo two\n\nfoo three");
+        app.view_mode = view;
+        app.search_state.is_open = true;
+        app.search_state.focus_requested = true;
+        run_window(&mut app, &ctx, 0.0, vec![]);
+        run_window(&mut app, &ctx, 0.1, vec![Event::Text("foo".into())]);
+        assert_eq!(app.search_state.active_index, 1);
+        for (n, expected) in [2, 3, 1].into_iter().enumerate() {
+            let time = 1.0 + n as f64;
+            run_window(&mut app, &ctx, time, vec![key(Key::Enter, Modifiers::NONE)]);
+            let release = Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            run_window(&mut app, &ctx, time + 0.5, vec![release]);
+            assert_eq!(app.search_state.active_index, expected);
+        }
+
+        // Letters still go into the field.
+        let letter = vec![key(Key::F, Modifiers::NONE), Event::Text("f".into())];
+        run_window(&mut app, &ctx, 9.0, letter);
+        assert_eq!(app.search_state.query, "foof");
+        assert_eq!(app.font_mode, FontMode::Sans);
+    }
+}
+
+#[test]
+fn test_zen_mode_fills_the_screen() {
+    let ctx = app_context();
+    let mut app = app_with("text");
+    let z = || vec![key(egui::Key::Z, egui::Modifiers::NONE)];
+    let asked_for = |output: &egui::FullOutput, on| {
+        output
+            .viewport_output
+            .values()
+            .any(|v| v.commands.contains(&egui::ViewportCommand::Fullscreen(on)))
+    };
+    let output = run_window(&mut app, &ctx, 0.0, z());
+    assert!(app.is_zen_mode && asked_for(&output, true));
+    let output = run_window(&mut app, &ctx, 0.1, vec![]);
+    assert!(!asked_for(&output, true));
+
+    // The window manager can end it, too.
+    for fullscreen in [false, true, true] {
+        follow_fullscreen(&mut app, fullscreen);
+        assert!(app.is_zen_mode);
+    }
+    follow_fullscreen(&mut app, false);
+    assert!(!app.is_zen_mode);
+}
+
+fn follow_fullscreen(app: &mut MdvApp, fullscreen: bool) {
+    let mut input = egui::RawInput::default();
+    let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+    window.fullscreen = Some(fullscreen);
+    egui::Context::default()
+        .run_ui(input, |ui| app.follow_fullscreen(ui.ctx()))
+        .drop_without_applying_deltas();
+}
+
+#[test]
+fn test_opening_a_link_does_not_wait_for_the_browser() {
+    let ctx = app_context();
+    let mut app = app_with("text");
+    app.opener = |_| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        Err(std::io::Error::other("no browser"))
+    };
+    let start = Instant::now();
+    app.handle_link_click("HTTPS://example.com", &ctx);
+    assert!(start.elapsed().as_millis() < 400);
+    assert_eq!(app.toast.as_ref().unwrap().0, "Opening link…");
+
+    let problem = app
+        .problem_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    app.problem_tx.send(problem).unwrap();
+    app.handle_threads(&ctx);
+    let toast = &app.toast.as_ref().unwrap().0;
+    assert!(toast.contains("HTTPS://example.com: no browser"), "{toast}");
+}
+
+#[test]
+fn test_links_by_scheme_and_to_folders() {
+    let dir = test_dir("schemes");
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("a.md"), "# A\n").unwrap();
+    std::fs::write(dir.join("note: b.md"), "# B\n").unwrap();
+    let ctx = app_context();
+    let mut app = MdvApp {
+        opener: |_| Ok(()),
+        ..Default::default()
+    };
+    app.load_file(&dir.join("a.md"), &ctx).unwrap();
+    for (link, expected) in [
+        ("tel:123", "Opening link…"),
+        ("Mailto:a@example.com", "Opening link…"),
+        ("sub", "Opening folder…"),
+        ("zotero://x", "mdv does not open zotero: links"),
+        ("missing.md", "File does not exist"),
+        ("note: b.md", "Opened note: b.md"),
+    ] {
+        app.toast = None;
+        app.handle_link_click(link, &ctx);
+        let toast = &app.toast.as_ref().unwrap().0;
+        assert!(toast.starts_with(expected), "{link}: {toast}");
+    }
+    app.handle_link_click(&format!("FILE://{}/a.md", dir.display()), &ctx);
+    assert_eq!(app.current_file.as_ref().unwrap().filename, "a.md");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_chosen_file_is_opened_when_the_dialog_is_done() {
+    let dir = test_dir("picker");
+    std::fs::write(dir.join("a.md"), "# A\n").unwrap();
+    let ctx = app_context();
+    let mut app = MdvApp::default();
+    let (sender, picker) = channel();
+    app.picker = Some(picker);
+    app.handle_threads(&ctx);
+    // A second dialog is not opened meanwhile.
+    app.open_file_dialog(&ctx);
+    assert!(app.picker.is_some() && app.current_file.is_none());
+
+    sender.send(Some(dir.join("a.md"))).unwrap();
+    app.handle_threads(&ctx);
+    assert!(app.picker.is_none());
+    assert_eq!(app.current_file.as_ref().unwrap().filename, "a.md");
+
+    // The dialog failed.
+    let (sender, picker) = channel();
+    app.picker = Some(picker);
+    drop(sender);
+    app.handle_threads(&ctx);
+    assert!(app.picker.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_toolbar_tells_the_truth_about_reloading() {
+    let dir = test_dir("label");
+    let path = dir.join("a.md");
+    std::fs::write(&path, "# A\n").unwrap();
+    let ctx = app_context();
+    let mut app = MdvApp::default();
+    app.load_file(&path, &ctx).unwrap();
+    let mut time = 0.0;
+    let mut label = |app: &mut MdvApp, text| {
+        time += 1.0;
+        shows(&run_window(app, &ctx, time, vec![]), text)
+    };
+    assert!(label(&mut app, "● auto-reload"));
+
+    let update = |change| FileUpdate {
+        path: path.clone(),
+        change,
+    };
+    app.apply_file_update(update(Change::Gone));
+    assert!(app.toast.as_ref().unwrap().0.contains("deleted"));
+    assert!(label(&mut app, "file is gone"));
+    assert_eq!(app.current_file.as_ref().unwrap().content, "# A\n");
+    // Back with the same text.
+    app.apply_file_update(update(Change::Content("# A\n".into())));
+    assert!(label(&mut app, "● auto-reload"));
+
+    app.watcher = None;
+    assert!(label(&mut app, "no auto-reload"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn test_front_matter_is_shown_like_code() {
+    let ctx = app_context();
+    let mut app = app_with("---\ntitle: My note\ntags: [a, b]\n---\n\n# Head\n\n---\ntext\n---\n");
+    run_window(&mut app, &ctx, 0.0, vec![]);
+    let output = run_window(&mut app, &ctx, 0.1, vec![]);
+    let texts = visible_texts(&output);
+    let block = texts.iter().find(|t| t.2.contains("title: My note"));
+    assert!(
+        block.is_some_and(|t| t.2.contains("tags: [a, b]")),
+        "{texts:?}"
+    );
+    assert!(shows(&output, "Head") && shows(&output, "text"));
+
+    app.search_state.is_open = true;
+    app.search_state.query = "My note".into();
+    app.perform_search();
+    assert_eq!(app.search_state.total_matches, 1);
+
+    // Without it at the start, these are a rule and a heading.
+    let mut app = app_with("a\n\n---\nb: c\n---\n");
+    run_window(&mut app, &ctx, 0.2, vec![]);
+    let output = run_window(&mut app, &ctx, 0.3, vec![]);
+    let heading = visible_texts(&output).iter().any(|t| t.2 == "b: c");
+    assert!(heading);
+}
+
+#[test]
+fn test_toast_draws_only_while_it_fades() {
+    let ctx = app_context();
+    let mut app = app_with("text");
+    for n in 0..5 {
+        run_window(&mut app, &ctx, n as f64, vec![]);
+    }
+    let delay = |app: &mut MdvApp, age: u64, time| {
+        let created = Instant::now() - std::time::Duration::from_millis(age);
+        app.toast = Some(("hello".into(), created));
+        // The first frames also place it.
+        for n in 0..3 {
+            run_window(app, &ctx, time + n as f64, vec![]);
+        }
+        let output = run_window(app, &ctx, time + 3.0, vec![]);
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .repaint_delay
+            .as_millis()
+    };
+    assert!((800..=1510).contains(&delay(&mut app, 100, 10.0)));
+    assert!((10..=40).contains(&delay(&mut app, 1600, 20.0)));
+}
+
+#[test]
+fn test_code_at_the_start_has_the_whole_width() {
+    for content in [
+        "---\ntitle: a rather long title\n---\n\ntext",
+        "```\ntitle: a rather long title\n```\n\ntext",
+        "    title: a rather long title\n\ntext",
+    ] {
+        let ctx = app_context();
+        let mut app = app_with(content);
+        for n in 0..4 {
+            let output = run_window(&mut app, &ctx, n as f64, vec![]);
+            let texts = visible_texts(&output);
+            let block = texts.iter().find(|t| t.2.contains("title:")).unwrap();
+            assert!(block.1 < 100 && block.0 < 150, "frame {n}: {block:?}");
+        }
     }
 }

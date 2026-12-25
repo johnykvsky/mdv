@@ -3,6 +3,7 @@
 use egui::{FontId, Key, RichText, Ui, Vec2};
 use egui_commonmark::CommonMarkCache;
 
+use super::toolbar::icon_button;
 use super::{MdvApp, ViewMode, preview_id};
 use crate::icons;
 
@@ -156,7 +157,9 @@ impl MdvApp {
                 self.perform_search();
             }
 
-            if response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            // Enter takes the focus away from the field.
+            if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                response.request_focus();
                 if ui.input(|i| i.modifiers.shift) {
                     do_nav_prev = true;
                 } else {
@@ -211,7 +214,10 @@ impl MdvApp {
 
             // Close button (✕)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("✕").on_hover_text("Close search (Esc)").clicked() {
+                if icon_button(ui, icons::X, "")
+                    .on_hover_text("Close search (Esc)")
+                    .clicked()
+                {
                     do_close = true;
                 }
             });

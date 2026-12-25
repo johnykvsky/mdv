@@ -13,7 +13,6 @@ use crate::icons;
 impl MdvApp {
     pub(super) fn render_document(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let mut trigger_open_file = false;
-        let cmd = super::cmd_label();
         let panel_bg = ui.visuals().panel_fill;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(panel_bg))
@@ -202,9 +201,9 @@ impl MdvApp {
                                     .color(ui.visuals().weak_text_color()),
                             );
                             ui.add_space(18.0);
-                            let open_label = format!("Open File ({cmd}+O)");
-                            if icon_button(ui, icons::FOLDER_OPEN, &open_label)
-                                .on_hover_text(format!("Open Markdown File ({cmd}+O)"))
+                            let open_label = "Open File (Ctrl+O)";
+                            if icon_button(ui, icons::FOLDER_OPEN, open_label)
+                                .on_hover_text("Open Markdown File (Ctrl+O)")
                                 .clicked()
                             {
                                 trigger_open_file = true;

@@ -540,6 +540,16 @@ pub fn parse_alerts<'a>(
     }
 }
 
+/// mdv: turns on metadata (front matter) for a text that starts with it. Further down, `---`
+/// around a line is a rule and a heading.
+pub fn metadata_option(text: &str) -> Options {
+    if text.lines().next().is_some_and(|line| line.trim_end() == "---") {
+        Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+    } else {
+        Options::empty()
+    }
+}
+
 /// Supported pulldown_cmark options
 #[inline]
 pub fn parser_options() -> Options {

@@ -12,6 +12,7 @@ mod toolbar;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
@@ -22,33 +23,7 @@ use egui_commonmark::CommonMarkCache;
 pub use search::SearchState;
 
 use crate::watcher::{FileUpdate, FileWatcher};
-
-/// Primary modifier label for shortcut hints (`⌘` on macOS, `Ctrl` elsewhere).
-pub(super) fn cmd_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘"
-    } else {
-        "Ctrl"
-    }
-}
-
-/// Alt/Option modifier label for shortcut hints (`⌥` on macOS, `Alt` elsewhere).
-pub(super) fn alt_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌥"
-    } else {
-        "Alt"
-    }
-}
-
-/// Zen mode shortcut hint (`⌘⌃F / Z` on macOS, `F11 / Z` elsewhere).
-pub(super) fn zen_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘⌃F / Z"
-    } else {
-        "F11 / Z"
-    }
-}
+use crate::window_size::WindowSize;
 
 /// Id of the text in the source view.
 fn source_text_id() -> Id {
@@ -136,6 +111,27 @@ pub struct MdvApp {
     pub file_rx: Receiver<FileUpdate>,
     pub file_tx: Sender<FileUpdate>,
 
+    /// The open document was deleted or renamed; its last version is shown.
+    pub file_gone: bool,
+
+    /// The file chooser, while it is open.
+    pub picker: Option<Receiver<Option<PathBuf>>>,
+    /// Opens links and files in other programs. Can take long, so only on a thread.
+    pub opener: fn(&OsStr) -> std::io::Result<()>,
+    /// Problems of threads, to be shown.
+    pub problem_rx: Receiver<String>,
+    pub problem_tx: Sender<String>,
+
+    /// Follows the desktop's light or dark setting. Not in tests.
+    pub system: Option<crate::system_theme::System>,
+
+    /// The size to open with next time, what is on disk, and where. No file in tests.
+    pub window: WindowSize,
+    pub saved_window: WindowSize,
+    pub size_file: Option<PathBuf>,
+    /// The window filled the screen in the last frame.
+    pub was_fullscreen: bool,
+
     // Markdown cache
     pub commonmark_cache: CommonMarkCache,
 }
@@ -143,6 +139,7 @@ pub struct MdvApp {
 impl Default for MdvApp {
     fn default() -> Self {
         let (file_tx, file_rx) = channel();
+        let (problem_tx, problem_rx) = channel();
         Self {
             current_file: None,
             view_mode: ViewMode::Preview,
@@ -169,6 +166,16 @@ impl Default for MdvApp {
             watcher: None,
             file_rx,
             file_tx,
+            file_gone: false,
+            picker: None,
+            opener: |target| open::that(target),
+            problem_rx,
+            problem_tx,
+            system: None,
+            window: WindowSize::default(),
+            saved_window: WindowSize::default(),
+            size_file: None,
+            was_fullscreen: false,
             commonmark_cache: CommonMarkCache::default(),
         }
     }
@@ -191,6 +198,9 @@ impl MdvApp {
         }
 
         theme::install_palettes(&cc.egui_ctx);
+        {
+            app.system = Some(crate::system_theme::System::follow(&cc.egui_ctx));
+        }
         app.apply_theme(&cc.egui_ctx);
 
         if let Some(path) = initial_file {
@@ -208,6 +218,14 @@ impl MdvApp {
 impl eframe::App for MdvApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.save_settings(storage);
+        if self.window != self.saved_window
+            && let Some(file) = &self.size_file
+        {
+            match self.window.save(file) {
+                Ok(()) => self.saved_window = self.window,
+                Err(e) => eprintln!("mdv: cannot save '{}': {e}", file.display()),
+            }
+        }
     }
 
     fn persist_egui_memory(&self) -> bool {
@@ -230,7 +248,6 @@ impl eframe::App for MdvApp {
         }
 
         // 0b. Follow the desktop theme
-        #[cfg(target_os = "linux")]
         if self.theme_mode == ThemeMode::Auto {
             self.apply_theme(&ctx);
             if (ctx.theme() == egui::Theme::Dark) != ui.visuals().dark_mode {
@@ -244,13 +261,9 @@ impl eframe::App for MdvApp {
             ctx.request_repaint();
         }
 
-        // 1b. macOS: open files sent by Finder ("Open With" / double-click)
-        #[cfg(target_os = "macos")]
-        for path in crate::macos::take_pending_open() {
-            if path.is_file() {
-                self.navigate_to(&path, &ctx);
-            }
-        }
+        self.handle_threads(&ctx);
+        self.follow_fullscreen(&ctx);
+        self.window.note(&ctx);
 
         // 1c. Open files dropped on the window
         self.handle_dropped_files(&ctx);

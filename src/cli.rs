@@ -1,7 +1,7 @@
 //! Command line parsing.
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Each file gets its own window, so guard against a stray `mdv *`.
 const MAX_FILES: usize = 10;
@@ -44,8 +44,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "--" => only_files = true,
             "-h" | "--help" => return Ok(Command::Help),
             "-v" | "--version" => return Ok(Command::Version),
-            // Old macOS versions pass a process serial number to launched apps.
-            psn if psn.starts_with("-psn_") => {}
             unknown => {
                 return Err(format!(
                     "unknown option '{unknown}' (use '--' before a file name that starts with '-')"
@@ -67,6 +65,10 @@ fn resolve_path(arg: &OsStr) -> PathBuf {
     let Some(arg) = arg.to_str() else {
         return PathBuf::from(arg);
     };
+    // A name that exists is taken as it is, whatever is in it.
+    if Path::new(arg).exists() {
+        return PathBuf::from(arg);
+    }
     let clean = arg.trim();
 
     // Strip "file://" URI scheme and decode percent-encoded URLs (common when launched via file managers)
@@ -108,14 +110,12 @@ mod tests {
         assert_eq!(parse_strs(&[]), open(&[]));
         assert_eq!(parse_strs(&["a.md", "b.md"]), open(&["a.md", "b.md"]));
         assert_eq!(parse_strs(&["--", "-x.md"]), open(&["-x.md"]));
-        assert_eq!(parse_strs(&["-psn_0_123"]), open(&[]));
         assert_eq!(parse_strs(&["a.md", "--help"]), Ok(Command::Help));
         assert_eq!(parse_strs(&["-v"]), Ok(Command::Version));
         assert!(parse_strs(&["--nope"]).unwrap_err().contains("--nope"));
         assert!(parse_strs(&["a.md"; 11]).is_err());
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn test_parse_non_utf8_file_name() {
         use std::os::unix::ffi::OsStringExt;
@@ -142,6 +142,17 @@ mod tests {
             resolve("file:///tmp/my%20meeting%20notes.md"),
             PathBuf::from("/tmp/my meeting notes.md")
         );
+    }
+
+    #[test]
+    fn test_resolve_path_keeps_spaces_of_existing_files() {
+        let name = format!(" mdv-test-{} .md", std::process::id());
+        let path = std::env::temp_dir().join(&name);
+        let end = path.with_file_name(format!("{name} "));
+        std::fs::write(&end, "").unwrap();
+        assert_eq!(resolve(end.to_str().unwrap()), end);
+        std::fs::remove_file(&end).unwrap();
+        assert_eq!(resolve(" a.md "), PathBuf::from("a.md"));
     }
 
     #[test]

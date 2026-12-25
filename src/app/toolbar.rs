@@ -7,17 +7,15 @@ use crate::icons;
 
 impl MdvApp {
     pub(super) fn render_toolbar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let cmd = super::cmd_label();
-        let alt = super::alt_label();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
 
             // Left Section: Back button & Open file
             let has_history = !self.history.is_empty();
             let back_tooltip = if let Some(prev) = self.history.last() {
-                format!("Back to {} (Backspace or {alt}+←)", prev.filename)
+                format!("Back to {} (Backspace or Alt+←)", prev.filename)
             } else {
-                format!("Back in document history (Backspace or {alt}+←)")
+                "Back in document history (Backspace or Alt+←)".to_owned()
             };
 
             ui.add_enabled_ui(has_history, |ui| {
@@ -30,7 +28,7 @@ impl MdvApp {
             });
 
             if icon_button(ui, icons::FOLDER_OPEN, "Open")
-                .on_hover_text(format!("Open Markdown File ({cmd}+O)"))
+                .on_hover_text("Open Markdown File (Ctrl+O)")
                 .clicked()
             {
                 self.open_file_dialog(ctx);
@@ -46,11 +44,28 @@ impl MdvApp {
                 );
 
                 if file.path.is_some() {
-                    ui.colored_label(
-                        Color32::from_rgb(52, 199, 89),
-                        RichText::new("● auto-reload").small(),
-                    )
-                    .on_hover_text("Live updates enabled on file write");
+                    let weak = ui.visuals().weak_text_color();
+                    let (color, label, hint) = if self.watcher.is_none() {
+                        (
+                            weak,
+                            "○ no auto-reload",
+                            "The file cannot be watched. Open it again to see changes.",
+                        )
+                    } else if self.file_gone {
+                        (
+                            ui.visuals().warn_fg_color,
+                            "● file is gone",
+                            "Deleted or renamed. This is its last version.",
+                        )
+                    } else {
+                        (
+                            Color32::from_rgb(52, 199, 89),
+                            "● auto-reload",
+                            "Live updates enabled on file write",
+                        )
+                    };
+                    ui.colored_label(color, RichText::new(label).small())
+                        .on_hover_text(hint);
                 }
             } else {
                 ui.label(
@@ -77,10 +92,10 @@ impl MdvApp {
                     (icons::CORNERS_OUT, "Zen")
                 };
                 if icon_button(ui, zen_icon, zen_label)
-                    .on_hover_text(format!("Focus / Zen Mode ({})", super::zen_label()))
+                    .on_hover_text("Focus / Zen Mode (F11 / Z)")
                     .clicked()
                 {
-                    self.toggle_zen_mode();
+                    self.toggle_zen_mode(ctx);
                 }
 
                 // Theme Toggle
@@ -90,7 +105,7 @@ impl MdvApp {
                     ThemeMode::Dark => (icons::MOON, "Dark"),
                 };
                 if icon_button(ui, theme_icon, theme_label)
-                    .on_hover_text(format!("Cycle Theme: Auto / Light / Dark ({cmd}+T)"))
+                    .on_hover_text("Cycle Theme: Auto / Light / Dark (Ctrl+T)")
                     .clicked()
                 {
                     self.cycle_theme(ctx);
@@ -146,7 +161,7 @@ impl MdvApp {
 
                         if ui
                             .selectable_label(is_preview, "Preview")
-                            .on_hover_text(format!("Rendered Preview ({cmd}+E or Tab)"))
+                            .on_hover_text("Rendered Preview (Ctrl+E or Tab)")
                             .clicked()
                             && !is_preview
                         {
@@ -155,7 +170,7 @@ impl MdvApp {
 
                         if ui
                             .selectable_label(is_source, "Source")
-                            .on_hover_text(format!("Raw Markdown Source ({cmd}+E or Tab)"))
+                            .on_hover_text("Raw Markdown Source (Ctrl+E or Tab)")
                             .clicked()
                             && !is_source
                         {
@@ -169,7 +184,7 @@ impl MdvApp {
                 // Search Toggle
                 if ui
                     .selectable_label(self.search_state.is_open, "Search")
-                    .on_hover_text(format!("Find in document ({cmd}+F)"))
+                    .on_hover_text("Find in document (Ctrl+F)")
                     .clicked()
                 {
                     self.search_state.is_open = !self.search_state.is_open;

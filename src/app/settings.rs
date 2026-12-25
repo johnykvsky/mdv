@@ -1,4 +1,4 @@
-//! Remembers view settings between launches.
+//! Remembers view settings between launches. The size of the window is in `window_size.rs`.
 
 use super::{FontMode, MdvApp, ThemeMode, WidthMode};
 

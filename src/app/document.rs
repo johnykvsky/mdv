@@ -1,9 +1,11 @@
 //! Loading documents, navigation history and link handling.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{TryRecvError, channel};
 
 use super::{FileData, HistoryEntry, MdvApp, preview_id};
-use crate::watcher::{FileUpdate, FileWatcher};
+use crate::watcher::{Change, FileUpdate, FileWatcher};
 
 /// Extensions of files that mdv shows itself.
 const MD_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "txt"];
@@ -16,8 +18,7 @@ impl MdvApp {
             return Err(format!("File not found: {}", canonical.display()));
         }
 
-        let content = std::fs::read_to_string(&canonical)
-            .map_err(|e| format!("Failed to read '{}': {}", canonical.display(), e))?;
+        let content = crate::text::read(&canonical)?;
 
         let filename = canonical
             .file_name()
@@ -44,6 +45,7 @@ impl MdvApp {
         self.current_scroll_ratio = 0.0;
         self.pending_scroll_ratio = None;
 
+        self.file_gone = file.path.as_ref().is_some_and(|path| !path.exists());
         // Attach live file watcher
         self.watcher = file.path.as_ref().and_then(|path| {
             FileWatcher::watch(path, self.file_tx.clone(), ctx.clone())
@@ -96,11 +98,20 @@ impl MdvApp {
         if file.path.as_ref() != Some(&update.path) {
             return;
         }
+        let content = match update.change {
+            Change::Content(content) => content,
+            Change::Gone => {
+                self.file_gone = true;
+                let toast = format!("{} was deleted or renamed", file.filename);
+                return self.set_toast(toast);
+            }
+        };
+        self.file_gone = false;
         // Saving without changes, or changing only metadata, also sends events.
-        if file.content == update.content {
+        if file.content == content {
             return;
         }
-        file.content = update.content;
+        file.content = content;
         self.refresh_search();
         self.set_toast("Updated from disk");
     }
@@ -165,16 +176,53 @@ impl MdvApp {
     }
 
     pub fn open_file_dialog(&mut self, ctx: &egui::Context) {
-        let picked = rfd::FileDialog::new()
-            .add_filter("Markdown / Text", MD_EXTENSIONS)
-            .pick_file();
+        if self.picker.is_some() {
+            return;
+        }
+        let dialog = rfd::FileDialog::new().add_filter("Markdown / Text", MD_EXTENSIONS);
+        let (sender, picker) = channel();
+        self.picker = Some(picker);
+        let ctx = ctx.clone();
+        let show = move || {
+            let _ = sender.send(dialog.pick_file());
+            ctx.request_repaint();
+        };
+        std::thread::spawn(show);
+    }
 
+    /// Takes what threads have finished: the file chooser, and opening other programs.
+    pub(super) fn handle_threads(&mut self, ctx: &egui::Context) {
+        let picked = match self.picker.as_ref().map(|picker| picker.try_recv()) {
+            Some(Ok(picked)) => picked,
+            Some(Err(TryRecvError::Disconnected)) => None,
+            Some(Err(TryRecvError::Empty)) | None => return self.show_problems(),
+        };
+        self.picker = None;
         if let Some(path) = picked
             && self.navigate_to(&path, ctx)
             && let Some(ref file) = self.current_file
         {
             self.set_toast(format!("Loaded {}", file.filename));
         }
+        self.show_problems();
+    }
+
+    fn show_problems(&mut self) {
+        while let Ok(problem) = self.problem_rx.try_recv() {
+            self.set_toast(problem);
+        }
+    }
+
+    /// Hands a link or file to another program, which can take a while.
+    fn open_outside(&mut self, target: OsString, toast: &str, ctx: &egui::Context) {
+        self.set_toast(toast);
+        let (opener, problems, ctx) = (self.opener, self.problem_tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = opener(&target) {
+                let _ = problems.send(format!("Failed to open {}: {e}", target.display()));
+                ctx.request_repaint();
+            }
+        });
     }
 
     /// Opens the first Markdown file among those dropped on the window.
@@ -214,20 +262,19 @@ impl MdvApp {
         }
 
         // 2. Web link
-        if trimmed.starts_with("http://")
-            || trimmed.starts_with("https://")
-            || trimmed.starts_with("mailto:")
-        {
-            if let Err(e) = open::that(trimmed) {
-                self.set_toast(format!("Failed to open link: {}", e));
-            } else {
-                self.set_toast("Opened in browser");
-            }
+        let scheme = scheme(trimmed);
+        if let Some("http" | "https" | "mailto" | "tel" | "ftp" | "ftps") = scheme.as_deref() {
+            self.open_outside(trimmed.into(), "Opening link…", ctx);
             return;
         }
 
         // 3. Local filesystem links
-        let without_file_scheme = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+        let without_file_scheme = if scheme.as_deref() == Some("file") {
+            let path = &trimmed["file:".len()..];
+            path.strip_prefix("//").unwrap_or(path)
+        } else {
+            trimmed
+        };
         let anchor_opt = without_file_scheme
             .find('#')
             .map(|idx| &without_file_scheme[idx + 1..]);
@@ -261,11 +308,20 @@ impl MdvApp {
         let canonical = match target_path.canonicalize() {
             Ok(c) => c,
             Err(_) => {
-                self.set_toast(format!("File does not exist: {}", target_path.display()));
+                self.set_toast(match scheme.as_deref() {
+                    None | Some("file") => {
+                        format!("File does not exist: {}", target_path.display())
+                    }
+                    Some(scheme) => format!("mdv does not open {scheme}: links"),
+                });
                 return;
             }
         };
 
+        if canonical.is_dir() {
+            self.open_outside(canonical.into(), "Opening folder…", ctx);
+            return;
+        }
         if !canonical.is_file() {
             self.set_toast(format!("Target is not a file: {}", canonical.display()));
             return;
@@ -294,7 +350,7 @@ impl MdvApp {
         } else {
             // Other files -> open in system default app
             match external_file_policy(&ext) {
-                ExternalFile::Safe => self.open_externally(&canonical),
+                ExternalFile::Safe => self.open_externally(&canonical, ctx),
                 ExternalFile::Ask => {
                     self.pending_external = Some(canonical);
                     self.focus_open_button = true;
@@ -306,13 +362,20 @@ impl MdvApp {
         }
     }
 
-    pub(super) fn open_externally(&mut self, path: &Path) {
-        if let Err(e) = open::that(path) {
-            self.set_toast(format!("Failed to open file: {}", e));
-        } else {
-            self.set_toast("Opened in system application");
-        }
+    pub(super) fn open_externally(&mut self, path: &Path, ctx: &egui::Context) {
+        self.open_outside(path.into(), "Opening in system application…", ctx);
     }
+}
+
+/// The lowercase scheme of a link, such as `https`. A single letter is none.
+fn scheme(link: &str) -> Option<String> {
+    let (scheme, _) = link.split_once(':')?;
+    let valid = scheme.len() > 1
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    valid.then(|| scheme.to_ascii_lowercase())
 }
 
 /// Whether mdv shows this file itself, judging by its extension.

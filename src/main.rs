@@ -1,55 +1,15 @@
 mod app;
 mod cli;
 mod icons;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "linux")]
+mod startup_notify;
 mod system_theme;
+mod text;
 mod watcher;
+mod window_size;
 
 use app::MdvApp;
 use std::path::Path;
-
-#[cfg(not(target_os = "linux"))]
-fn ensure_window_focus() {}
-
-#[cfg(target_os = "linux")]
-fn ensure_window_focus() {
-    // Some X11 window managers enforce Focus Stealing Prevention (FSP)
-    // when launched from file managers like Double Commander.
-    // If running under X11 and xdotool is present, send an external activation signal
-    // as a fallback. Skip entirely on Wayland or if xdotool is missing.
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return;
-    }
-
-    std::thread::spawn(|| {
-        let pid = std::process::id();
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            match std::process::Command::new("xdotool")
-                .args(["search", "--pid", &pid.to_string(), "--onlyvisible"])
-                .output()
-            {
-                Ok(out) => {
-                    if let Ok(stdout) = String::from_utf8(out.stdout)
-                        && let Some(win_id) = stdout.lines().next()
-                    {
-                        let win_id = win_id.trim();
-                        if !win_id.is_empty() {
-                            let _ = std::process::Command::new("xdotool")
-                                .args(["windowactivate", win_id])
-                                .status();
-                            break;
-                        }
-                    }
-                }
-                // If xdotool is not installed (NotFound) or cannot run, stop immediately
-                Err(_) => break,
-            }
-        }
-    });
-}
+use window_size::WindowSize;
 
 fn load_icon() -> Option<egui::IconData> {
     let icon_bytes = include_bytes!("../icons/256x256.png");
@@ -75,6 +35,9 @@ fn open_in_new_window(file: &Path) {
 }
 
 fn main() -> eframe::Result<()> {
+    // Before anything is started that would inherit it.
+    let startup_id = startup_notify::take_startup_id();
+
     let files = match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Command::Help) => {
             println!("{}", cli::HELP);
@@ -96,11 +59,14 @@ fn main() -> eframe::Result<()> {
         open_in_new_window(&file);
     }
 
-    #[cfg(target_os = "linux")]
-    system_theme::start();
-
+    let size_file = window_size::file();
+    let window = size_file
+        .as_deref()
+        .map(WindowSize::load)
+        .unwrap_or_default();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1020.0, 720.0])
+        .with_inner_size(window.size)
+        .with_maximized(window.maximized)
         .with_min_inner_size([500.0, 360.0])
         .with_title(format!("mdv v{}", env!("CARGO_PKG_VERSION")))
         .with_app_id("mdv")
@@ -113,28 +79,24 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
-        // Only view settings are remembered (see app/settings.rs).
+        // See window_size.rs.
         persist_window: false,
         ..Default::default()
     };
-
-    ensure_window_focus();
-
-    #[cfg(target_os = "macos")]
-    macos::install_event_handler();
 
     eframe::run_native(
         "mdv",
         native_options,
         Box::new(move |cc| {
-            #[cfg(target_os = "macos")]
             {
-                macos::install_delegate_handler();
-                macos::set_egui_context(&cc.egui_ctx);
+                use raw_window_handle::HasWindowHandle as _;
+                let window = cc.window_handle().ok().map(|handle| handle.as_raw());
+                startup_notify::complete_startup(window, startup_id.as_deref());
             }
-            #[cfg(target_os = "linux")]
-            system_theme::set_egui_context(&cc.egui_ctx);
-            let app = MdvApp::new(cc, target_file);
+            let mut app = MdvApp::new(cc, target_file);
+            app.window = window;
+            app.saved_window = window;
+            app.size_file = size_file;
             Ok(Box::new(app))
         }),
     )

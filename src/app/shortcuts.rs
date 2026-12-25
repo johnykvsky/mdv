@@ -9,11 +9,6 @@ fn help_pressed(i: &egui::InputState) -> bool {
     i.key_pressed(Key::Questionmark) || (i.modifiers.shift && i.key_pressed(Key::Slash))
 }
 
-/// macOS: Cmd+W.
-fn close_window_pressed(i: &egui::InputState) -> bool {
-    cfg!(target_os = "macos") && i.modifiers.command_only() && i.key_pressed(Key::W)
-}
-
 impl MdvApp {
     pub fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // Nothing else reacts while a question is waiting for an answer.
@@ -39,15 +34,10 @@ impl MdvApp {
 
         // The help takes the whole keyboard too, so keys don't change what is behind it.
         if self.show_shortcuts_modal {
-            let (close_help, close_window) = ctx.input(|i| {
-                (
-                    i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter) || help_pressed(i),
-                    close_window_pressed(i),
-                )
+            let close_help = ctx.input(|i| {
+                i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter) || help_pressed(i)
             });
-            if close_window {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else if close_help {
+            if close_help {
                 self.show_shortcuts_modal = false;
             }
             return;
@@ -78,7 +68,6 @@ impl MdvApp {
         let mut do_toggle_search = false;
         let mut do_search_next = false;
         let mut do_search_prev = false;
-        let mut do_close_window = false;
 
         // 1. Collect inputs inside short ctx.input scope
         ctx.input(|i| {
@@ -86,20 +75,9 @@ impl MdvApp {
                 do_escape = true;
             }
 
-            // macOS fullscreen convention: Cmd+Ctrl+F toggles Zen mode
-            let mac_fullscreen = cfg!(target_os = "macos")
-                && i.modifiers.mac_cmd
-                && i.modifiers.ctrl
-                && i.key_pressed(Key::F);
-
-            // Cmd/Ctrl+F: Open / focus search
-            if !mac_fullscreen && i.modifiers.command && i.key_pressed(Key::F) {
+            // Ctrl+F: Open / focus search
+            if i.modifiers.command && i.key_pressed(Key::F) {
                 do_toggle_search = true;
-            }
-
-            // macOS: Cmd+W closes the window
-            if close_window_pressed(i) {
-                do_close_window = true;
             }
 
             // F3 / Shift+F3: Next / Previous search match
@@ -142,11 +120,9 @@ impl MdvApp {
                     scroll_page_delta = (pgdown_presses as f32 - pgup_presses as f32) * page_step;
                 }
 
-                // Home/End, plus Cmd+Up/Down on macOS (Mac keyboards often lack Home/End keys)
-                let mac_cmd = cfg!(target_os = "macos") && i.modifiers.command;
-                if i.key_pressed(Key::Home) || (mac_cmd && i.key_pressed(Key::ArrowUp)) {
+                if i.key_pressed(Key::Home) {
                     do_home = true;
-                } else if i.key_pressed(Key::End) || (mac_cmd && i.key_pressed(Key::ArrowDown)) {
+                } else if i.key_pressed(Key::End) {
                     do_end = true;
                 }
             }
@@ -193,9 +169,8 @@ impl MdvApp {
                 do_cycle_theme = true;
             }
 
-            // Zen mode: F11 (Cmd+Ctrl+F on macOS, where F11 is Show Desktop) or Z (not while typing)
-            if mac_fullscreen
-                || (!cfg!(target_os = "macos") && i.key_pressed(Key::F11))
+            // Zen mode: F11 or Z (not while typing)
+            if i.key_pressed(Key::F11)
                 || (!wants_keyboard
                     && !i.modifiers.command
                     && !i.modifiers.alt
@@ -235,18 +210,13 @@ impl MdvApp {
         }
 
         // 2. Safely execute actions OUTSIDE ctx.input lock
-        if do_close_window {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
-        }
-
         if do_escape {
             if self.search_state.is_open {
                 self.search_state.reset(&mut self.commonmark_cache);
             } else if source_focused {
                 // egui takes the focus away; only the next Esc leaves or closes.
             } else if self.is_zen_mode {
-                self.toggle_zen_mode();
+                self.toggle_zen_mode(ctx);
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -315,7 +285,7 @@ impl MdvApp {
             self.cycle_theme(ctx);
         }
         if do_toggle_zen {
-            self.toggle_zen_mode();
+            self.toggle_zen_mode(ctx);
         }
         if do_show_help {
             self.show_shortcuts_modal = true;

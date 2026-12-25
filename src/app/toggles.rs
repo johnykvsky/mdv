@@ -47,12 +47,22 @@ impl MdvApp {
         };
     }
 
-    pub fn toggle_zen_mode(&mut self) {
+    pub fn toggle_zen_mode(&mut self, ctx: &egui::Context) {
         self.is_zen_mode = !self.is_zen_mode;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_zen_mode));
         self.set_toast(if self.is_zen_mode {
             "Focus Mode ON (Esc or Z to exit)"
         } else {
             "Focus Mode OFF"
         });
+    }
+
+    /// The window manager can end fullscreen by itself. Zen mode ends with it.
+    pub(super) fn follow_fullscreen(&mut self, ctx: &egui::Context) {
+        let fullscreen = ctx.input(|i| i.viewport().fullscreen) == Some(true);
+        if self.was_fullscreen && !fullscreen && self.is_zen_mode {
+            self.is_zen_mode = false;
+        }
+        self.was_fullscreen = fullscreen;
     }
 }

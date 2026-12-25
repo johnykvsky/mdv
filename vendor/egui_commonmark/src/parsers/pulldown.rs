@@ -372,7 +372,8 @@ impl CommonMarkViewerInternal {
     ) -> f32 {
         let mut events = pulldown_cmark::Parser::new_ext(
             text,
-            parser_options_extras(options.math_fn.is_some(), options.enable_scroll_to_heading),
+            parser_options_extras(options.math_fn.is_some(), options.enable_scroll_to_heading)
+                | metadata_option(text),
         )
         .into_offset_iter()
         .enumerate()
@@ -595,7 +596,8 @@ impl CommonMarkViewerInternal {
 
         let events = pulldown_cmark::Parser::new_ext(
             text,
-            parser_options_extras(options.math_fn.is_some(), options.enable_scroll_to_heading),
+            parser_options_extras(options.math_fn.is_some(), options.enable_scroll_to_heading)
+                | metadata_option(text),
         )
         .into_offset_iter()
         .collect::<Vec<_>>();
@@ -798,7 +800,11 @@ impl CommonMarkViewerInternal {
                     // Skip over off-screen content by reserving its vertical space.
                     // Full width is essential: a narrower allocation would leave
                     // the cursor mid-row, misaligning the first visible block.
-                    ui.allocate_space(egui::vec2(max_width, skip_height));
+                    // mdv: not at the top, where a code block would continue that empty row
+                    // at its right end.
+                    if skip_count > 0 {
+                        ui.allocate_space(egui::vec2(max_width, skip_height));
+                    }
 
                     // If this pass will be discarded (blind scroll toward an
                     // off-screen search match), skip expensive widget rendering
@@ -1590,7 +1596,17 @@ impl CommonMarkViewerInternal {
             pulldown_cmark::Tag::HtmlBlock => {
                 self.line.try_insert_start(ui);
             }
-            pulldown_cmark::Tag::MetadataBlock(_) => {}
+            // mdv: shown like a code block.
+            pulldown_cmark::Tag::MetadataBlock(_) => {
+                self.code_block = Some(crate::CodeBlock {
+                    lang: Some("yaml".to_string()),
+                    content: "".to_string(),
+                    chunks: Vec::new(),
+                });
+                if !self.line.should_not_start_newline_forced {
+                    newline(ui);
+                }
+            }
 
             pulldown_cmark::Tag::DefinitionList => {
                 self.line.try_insert_start(ui);
@@ -1746,7 +1762,9 @@ impl CommonMarkViewerInternal {
                 }
             }
 
-            pulldown_cmark::TagEnd::MetadataBlock(_) => {}
+            pulldown_cmark::TagEnd::MetadataBlock(_) => {
+                self.end_code_block(ui, cache, options, max_width);
+            }
 
             pulldown_cmark::TagEnd::DefinitionList => self.line.try_insert_end(ui),
             pulldown_cmark::TagEnd::DefinitionListTitle

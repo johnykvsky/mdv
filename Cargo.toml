@@ -26,7 +26,7 @@ encoding_rs = "0.8"
 eframe = { version = "0.38", default-features = false, features = ["wayland", "x11"] }
 # To get the focus at the start; same versions as winit.
 raw-window-handle = "0.6"
-x11rb = { version = "0.13", default-features = false }
+x11rb = { version = "0.14", default-features = false }
 # Not used in code. Same version as eframe uses: without this feature the window has
 # no title bar on GNOME Wayland.
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }

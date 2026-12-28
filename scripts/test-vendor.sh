@@ -15,7 +15,9 @@ cp -R "$root/vendor/egui_commonmark" "$root/vendor/egui_commonmark_backend" "$wo
 for crate in egui_commonmark egui_commonmark_backend; do
     printf '\n[workspace]\n' >> "$work/src/$crate/Cargo.toml"
 done
-export CARGO_TARGET_DIR="$work/build"
+# Not named "build": the cache of CI (rust-cache) would take vendor-test for a cargo
+# profile and delete what is in it.
+export CARGO_TARGET_DIR="$work/target"
 
 "$cargo" test --manifest-path "$work/src/egui_commonmark_backend/Cargo.toml" --lib \
     --features regex,better_syntax_highlighting

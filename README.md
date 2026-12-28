@@ -64,6 +64,19 @@
 
 ---
 
+## Download
+
+[Releases](https://github.com/johnykvsky/mdv/releases) have a build for x86-64, made on Ubuntu 24.04: it needs glibc 2.39 or newer, and OpenGL.
+
+To install it for the current user, with `~/.local/bin` in your `PATH`:
+
+```bash
+tar -xzf mdv-*-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+update-desktop-database ~/.local/share/applications
+```
+
+---
+
 ## System Requirements & Build
 
 `mdv` compiles into a standalone, optimized native binary. It does not require WebKitGTK or Node.js!

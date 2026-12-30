@@ -35,6 +35,14 @@ define refresh
 	fi; true
 endef
 
+# The default app is a per-user setting: root would only set its own, and a staged
+# install must not touch the settings of whoever builds the package.
+define associate_unless_staged
+	@if [ -n "$(DESTDIR)" ]; then :; \
+	elif [ "$$(id -u)" = 0 ]; then echo "To open Markdown files with mdv by default, run without sudo: make associate-mime"; \
+	else $(MAKE) --no-print-directory associate-mime; fi
+endef
+
 .DEFAULT_GOAL := help
 .PHONY: help build release run dev test lint fmt check install associate-mime uninstall clean test-vendor deps-arch deps-mint
 
@@ -67,7 +75,7 @@ fmt: ## Format the code
 
 check: lint test test-vendor ## What CI runs: do this before a push
 
-install: ## Build and install the app, menu entry and icons
+install: ## Build and install the app, make it the default for Markdown
 	$(not_root_home)
 	$(build_unless_root)
 	install -Dm755 $(BIN) "$(BINDIR)/mdv"
@@ -79,7 +87,7 @@ install: ## Build and install the app, menu entry and icons
 	install -Dm644 icons/icon.png "$(HICOLOR)/512x512/apps/mdv.png"
 	install -Dm644 icons/icon.svg "$(HICOLOR)/scalable/apps/mdv.svg"
 	$(refresh)
-	@echo "To open Markdown files with mdv by default: make associate-mime"
+	$(associate_unless_staged)
 
 associate-mime: ## Make mdv the default app for Markdown files
 	@for mime in $(MIME_TYPES); do \

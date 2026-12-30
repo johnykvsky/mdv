@@ -1369,3 +1369,126 @@ fn test_code_at_the_start_has_the_whole_width() {
         }
     }
 }
+
+/// Draws only the toolbar, in a window of this width.
+fn toolbar_frame(
+    app: &mut MdvApp,
+    ctx: &egui::Context,
+    width: f32,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, 100.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        let ctx = ui.ctx().clone();
+        app.render_toolbar(ui, &ctx);
+    });
+    output.textures_delta.clear();
+    output
+}
+
+fn click_tool(app: &mut MdvApp, ctx: &egui::Context, icon: &str) {
+    toolbar_frame(app, ctx, 1000.0, vec![]);
+    let texts = visible_texts(&toolbar_frame(app, ctx, 1000.0, vec![]));
+    let (y, x, _) = texts.iter().find(|t| t.2 == icon).expect("icon is shown");
+    let pos = egui::pos2(*x as f32 + 8.0, *y as f32 + 8.0);
+    toolbar_frame(app, ctx, 1000.0, vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        let event = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        toolbar_frame(app, ctx, 1000.0, vec![event]);
+    }
+}
+
+#[test]
+fn test_toolbar_buttons_do_what_they_show() {
+    use crate::icons;
+    let ctx = app_context();
+    let mut app = app_with("text");
+
+    click_tool(&mut app, &ctx, icons::EYE);
+    assert_eq!(app.view_mode, ViewMode::Preview, "already in the preview");
+    click_tool(&mut app, &ctx, icons::CODE);
+    assert_eq!(app.view_mode, ViewMode::Source);
+    let wrap = app.word_wrap;
+    click_tool(&mut app, &ctx, icons::ARROW_U_DOWN_LEFT);
+    assert_ne!(app.word_wrap, wrap);
+    click_tool(&mut app, &ctx, icons::EYE);
+    assert_eq!(app.view_mode, ViewMode::Preview);
+
+    click_tool(&mut app, &ctx, icons::MAGNIFYING_GLASS);
+    assert!(app.search_state.is_open);
+    click_tool(&mut app, &ctx, icons::MAGNIFYING_GLASS);
+    assert!(!app.search_state.is_open);
+
+    click_tool(&mut app, &ctx, icons::ARROWS_HORIZONTAL);
+    assert_eq!(app.width_mode, WidthMode::Centered);
+    click_tool(&mut app, &ctx, icons::TEXT_AA);
+    assert_eq!(app.font_mode, FontMode::Mono);
+    click_tool(&mut app, &ctx, icons::CIRCLE_HALF);
+    assert_eq!(app.theme_mode, ThemeMode::Light);
+    click_tool(&mut app, &ctx, icons::CORNERS_OUT);
+    assert!(app.is_zen_mode);
+    click_tool(&mut app, &ctx, icons::QUESTION);
+    assert!(app.show_shortcuts_modal);
+}
+
+#[test]
+fn test_toolbar_fits_the_smallest_window() {
+    let ctx = app_context();
+    let mut app = app_with("text");
+    app.view_mode = ViewMode::Source; // one button more
+    let file = app.current_file.as_mut().unwrap();
+    file.filename = "a very long name of a document ".repeat(10) + ".md";
+    file.path = Some(PathBuf::from("/nowhere.md"));
+
+    // The smallest window is 500 wide, the panel has a margin of 14 on both sides.
+    toolbar_frame(&mut app, &ctx, 472.0, vec![]);
+    let output = toolbar_frame(&mut app, &ctx, 472.0, vec![]);
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        collect_texts(&clipped.shape, &mut texts);
+    }
+    let mut spans: Vec<_> = texts
+        .iter()
+        .map(|t| (t.visual_bounding_rect().x_range(), t.galley.text()))
+        .collect();
+    spans.sort_by(|a, b| a.0.min.total_cmp(&b.0.min));
+    assert_eq!(spans.len(), 13, "11 buttons, name and state: {spans:?}");
+    assert_eq!(spans[12].1, crate::icons::QUESTION);
+    assert!(spans[12].0.max <= 472.0, "{spans:?}");
+    for pair in spans.windows(2) {
+        assert!(pair[0].0.max <= pair[1].0.min, "overlap: {pair:?}");
+    }
+}
+
+#[test]
+fn test_toolbar_buttons_have_names() {
+    let ctx = app_context();
+    ctx.enable_accesskit();
+    let mut app = app_with("text");
+    let output = toolbar_frame(&mut app, &ctx, 1000.0, vec![]);
+    let update = output.platform_output.accesskit_update.unwrap();
+    let names: Vec<_> = update
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
+        .map(|(_, node)| node.label().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(names.len(), 10, "{names:?}");
+    assert!(
+        names.iter().all(|n| n.is_ascii() || n.contains("Back")),
+        "{names:?}"
+    );
+    assert!(names.iter().any(|n| n.starts_with("Find")), "{names:?}");
+}

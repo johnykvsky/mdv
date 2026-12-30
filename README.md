@@ -140,11 +140,9 @@ To launch `mdv` anywhere from your terminal or open Markdown files with a double
 ### Method 1: Automatic (Recommended)
 
 ```bash
-# 1. Build and install to ~/.local: binary, menu entry and icons. Lists mdv under "Open With":
+# Build and install to ~/.local: binary, menu entry and icons.
+# Also makes mdv the default application for .md files:
 make install
-
-# 2. (Optional) Set mdv as default application for .md files:
-make associate-mime
 
 # Uninstall binary, menu entry and icons:
 make uninstall
@@ -154,6 +152,7 @@ To install for all users:
 
 ```bash
 make build && sudo make install PREFIX=/usr/local
+make associate-mime   # each user, without sudo: make mdv the default for .md files
 ```
 
 ---

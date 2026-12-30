@@ -17,6 +17,9 @@ pub const COPY: &str = "\u{E1CA}";
 pub const CHECK: &str = "\u{E182}";
 pub const X: &str = "\u{E4F6}";
 pub const MAGNIFYING_GLASS: &str = "\u{E30C}";
+pub const EYE: &str = "\u{E220}";
+pub const CODE: &str = "\u{E1BC}";
+pub const ARROW_U_DOWN_LEFT: &str = "\u{E07E}";
 
 #[cfg(test)]
 mod tests {
